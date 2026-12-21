@@ -196,6 +196,18 @@ Mesmas regras da seção 5, apontando para a porta `8788`. Pontos específicos:
 
 Medição local (Apple M1, loopback, build Release): 1 transmissor 1080p60 a ~8 Mbps para 20 espectadores usou ~5% de um núcleo e < 10 MB de RAM no relay. O limite prático é a **banda de saída** (bitrate × espectadores: 20 × 8 Mbps = 160 Mbps), não a CPU. Dimensionamento e custo em `MONETIZATION.md`.
 
+### Download do Vellcast Canal para Windows
+
+A página pública `/download/` é servida pelo relay a partir de `apps/discord-activity/public/download/`. O botão usa o arquivo `Vellcast-Canal-Windows-x64.zip` da pré-release permanente [canal-windows](https://github.com/nextestudios/Vellcast/releases/tag/canal-windows). A release marcada como Latest pode conter o cliente clássico.
+
+Ao publicar uma nova versão do Canal, confira o conteúdo do ZIP portátil e os checksums. Não inclua a pasta `Vellcast_Data` nem chaves de canal. Para atualizar o botão sem alterar o site, substitua o arquivo da pré-release com o mesmo nome e compare o download público com o pacote local.
+
+```sh
+gh release upload canal-windows dist/Vellcast-Canal-Windows-x64.zip --clobber
+curl -fsSL https://github.com/nextestudios/Vellcast/releases/download/canal-windows/Vellcast-Canal-Windows-x64.zip -o dist/conferencia.zip
+cmp dist/Vellcast-Canal-Windows-x64.zip dist/conferencia.zip
+```
+
 ### 6.8 Player web e links de convite (S-011)
 
 O relay também serve o player web (build de `apps/discord-activity`), para quem recebe um link de convite assistir no navegador sem instalar nada:
