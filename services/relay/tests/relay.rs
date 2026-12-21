@@ -712,3 +712,95 @@ async fn grace_expiry_and_owner_close() {
     .await;
     assert_eq!(s, 404);
 }
+
+async fn channel(addr: SocketAddr, key: &str) -> (String, String) {
+    let (status, body) = http(addr, "POST", "/api/channels", Some(key), None).await;
+    assert_eq!(status, 200);
+    (
+        body["viewerToken"].as_str().unwrap().into(),
+        body["publisherToken"].as_str().unwrap().into(),
+    )
+}
+
+#[tokio::test]
+async fn private_channel_link_survives_restart_but_cannot_publish() {
+    let key = vellcast_relay::random_id(32);
+    let (addr, relay) = start(|_| {}).await;
+    let (viewer, publisher) = channel(addr, &key).await;
+    let (other, _) = channel(addr, &vellcast_relay::random_id(32)).await;
+    assert_ne!(viewer, other);
+    assert_eq!(relay.metrics_snapshot().rooms, 0);
+    for token in ["invalid", &viewer, &publisher] {
+        assert_eq!(
+            http(addr, "POST", "/api/channels", Some(token), None)
+                .await
+                .0,
+            401
+        );
+    }
+    let (addr, relay) = start(|_| {}).await;
+    assert_eq!(channel(addr, &key).await.0, viewer);
+    let _watch = auth(addr, &viewer, ConnectRole::Viewer).await;
+    let mut ws = connect(addr).await;
+    send(&mut ws, auth_msg(&viewer, ConnectRole::Publisher)).await;
+    expect_error(&mut ws, ErrorCode::Forbidden).await;
+    let claims = relay.signer.verify(&viewer, unix_now()).unwrap();
+    assert!(!claims.member);
+    let share = format!("/api/rooms/{}/share", claims.room);
+    assert_eq!(http(addr, "POST", &share, Some(&viewer), None).await.0, 403);
+    assert_eq!(
+        http(addr, "GET", "/api/channels", Some(&viewer), None)
+            .await
+            .0,
+        401
+    );
+    let (code, info) = http(addr, "GET", "/api/channels", Some(&publisher), None).await;
+    assert_eq!(code, 200);
+    assert_eq!(info["viewers"], 1);
+    let (restricted, _) = start(|c| c.create_room_key = Some("restricted".into())).await;
+    assert_eq!(
+        http(restricted, "POST", "/api/channels", Some(&key), None)
+            .await
+            .0,
+        404
+    );
+    let mut ws = connect(restricted).await;
+    send(&mut ws, auth_msg(&viewer, ConnectRole::Viewer)).await;
+    expect_error(&mut ws, ErrorCode::Forbidden).await;
+}
+
+#[tokio::test]
+async fn group_waits_and_watches_two_lives_without_changing_link() {
+    let key = vellcast_relay::random_id(32);
+    let (addr, relay) = start(|_| {}).await;
+    let (viewer, _) = channel(addr, &key).await;
+    relay.sweep();
+    let mut first = auth(addr, &viewer, ConnectRole::Viewer).await;
+    let mut second = auth(addr, &viewer, ConnectRole::Viewer).await;
+    assert_eq!(relay.metrics_snapshot().viewers, 2);
+    assert_eq!(relay.metrics_snapshot().rooms_live, 0);
+    for seq in 0..2 {
+        let (_, token) = channel(addr, &key).await;
+        let mut publisher = auth(addr, &token, ConnectRole::Publisher).await;
+        let frame = media(MessageType::VideoFrame, seq, true, b"frame");
+        send(&mut publisher, video_init()).await;
+        send(&mut publisher, frame.clone()).await;
+        send(
+            &mut publisher,
+            media(MessageType::StreamEnd, seq, false, &[]),
+        )
+        .await;
+        for viewer in [&mut first, &mut second] {
+            assert_eq!(
+                recv_kind(viewer).await.unwrap().0.kind,
+                MessageType::VideoInit
+            );
+            assert_eq!(recv_kind(viewer).await.unwrap().1, frame);
+            assert_eq!(
+                recv_kind(viewer).await.unwrap().0.kind,
+                MessageType::StreamEnd
+            );
+        }
+        assert_eq!(relay.metrics_snapshot().rooms_live, 0);
+    }
+}

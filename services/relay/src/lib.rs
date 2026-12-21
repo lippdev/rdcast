@@ -126,6 +126,26 @@ impl Relay {
         })
     }
 
+    /// Canais com link fixo são recriados sob demanda após validar a assinatura.
+    /// Só o estado da sessão fica em memória. Não há uma linha permanente por link.
+    fn channel_room(&self, id: &str) -> Option<Arc<LiveRoom>> {
+        let mut rooms = self.rooms.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(room) = rooms.get(id) {
+            return Some(room.clone());
+        }
+        if rooms.len() >= self.config.max_rooms {
+            return None;
+        }
+        let room = Arc::new(self.new_live_room(id, self.config.max_viewers_per_room));
+        rooms.insert(id.into(), room.clone());
+        metrics::inc(&self.metrics.rooms_created);
+        Some(room)
+    }
+
+    fn channels_enabled(&self) -> bool {
+        self.config.create_room_key.is_none() && self.config.cloud_entitlement_key.is_none()
+    }
+
     pub fn room(&self, id: &str) -> Option<Arc<LiveRoom>> {
         self.rooms
             .read()
@@ -215,6 +235,7 @@ pub fn router_with_discord(relay: Arc<Relay>, discord: Option<discord::DiscordCo
         .route("/healthz", get(|| async { "ok" }))
         .route("/metrics", get(api::metrics))
         .route("/ws", get(ws::upgrade))
+        .route("/api/channels", post(api::channel).get(api::channel_status))
         .route("/api/rooms", post(api::create_room))
         .route(
             "/api/rooms/{id}",

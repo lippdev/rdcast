@@ -12,6 +12,8 @@ use axum::Json;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use vellcast_protocol::messages::{
     ErrorBody, ErrorCode, MAX_PARTICIPANT_NAME_CHARS, sanitize_participant_name,
@@ -196,7 +198,7 @@ pub async fn create_room(
         }
     })?;
     let name = sanitize_name(&body.name)?;
-    if relay.store.len() >= relay.config.max_rooms {
+    if relay.rooms.read().unwrap_or_else(|e| e.into_inner()).len() >= relay.config.max_rooms {
         return Err(ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::RoomFull,
@@ -583,6 +585,88 @@ pub async fn revoke(
 
 pub async fn metrics(State(relay): State<Arc<Relay>>) -> Json<metrics::Snapshot> {
     Json(relay.metrics_snapshot())
+}
+
+/// Prefixo exclusivo. IDs de salas clássicas têm 16 caracteres aleatórios.
+pub(crate) const CHANNEL_PREFIX: &str = "channel.";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelAccess {
+    viewer_token: String,
+    publisher_token: String,
+}
+
+/// O cliente gera uma chave privada aleatória por instalação. O identificador
+/// público deriva dela, nunca o contrário. Não devolvemos um token de dono.
+pub async fn channel(
+    State(relay): State<Arc<Relay>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> ApiResult<impl IntoResponse> {
+    rate_limit(&relay, peer, &headers)?;
+    // Não oferecer um caminho alternativo em servidores com controle de criação.
+    if !relay.channels_enabled() {
+        return Err(not_found());
+    }
+    let owner = bearer(&headers).ok_or_else(unauthorized)?;
+    if owner.len() != 43 || !URL_SAFE_NO_PAD.decode(owner).is_ok_and(|b| b.len() == 32) {
+        return Err(unauthorized());
+    }
+    let id = format!(
+        "{CHANNEL_PREFIX}{}",
+        URL_SAFE_NO_PAD.encode(hash_invite(owner))
+    );
+    let (publisher_token, _) = relay.signer.issue(
+        &id,
+        Role::Publisher,
+        relay.config.publisher_token_ttl,
+        unix_now(),
+    );
+    // Claims determinísticos mantêm o mesmo link sem armazenar credenciais.
+    // O nonce real é atribuído a cada espectador na autenticação WebSocket.
+    let (viewer_token, _) = relay.signer.issue_with(
+        &id,
+        Role::Viewer,
+        Duration::from_secs(u64::MAX),
+        0,
+        |claims| claims.nonce.clear(),
+    );
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(ChannelAccess {
+            viewer_token,
+            publisher_token,
+        }),
+    ))
+}
+
+#[derive(Serialize)]
+pub struct ChannelStatus {
+    viewers: usize,
+}
+
+pub async fn channel_status(
+    State(relay): State<Arc<Relay>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> ApiResult<Json<ChannelStatus>> {
+    rate_limit(&relay, peer, &headers)?;
+    let token = bearer(&headers).ok_or_else(unauthorized)?;
+    let claims = relay
+        .signer
+        .verify(token, unix_now())
+        .map_err(|_| unauthorized())?;
+    if claims.role != Role::Publisher
+        || !claims.room.starts_with(CHANNEL_PREFIX)
+        || !relay.channels_enabled()
+    {
+        return Err(unauthorized());
+    }
+    let room = relay.room(&claims.room).ok_or_else(not_found)?;
+    Ok(Json(ChannelStatus {
+        viewers: room.viewer_count(),
+    }))
 }
 
 #[cfg(test)]

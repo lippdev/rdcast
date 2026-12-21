@@ -26,6 +26,7 @@ pub fn with_player(router: Router, dir: &Path) -> Router {
         .append_index_html_on_directories(true)
         .fallback(ServeFile::new(index));
     router
+        .route_service("/canal", ServeFile::new(dir.join("channel/index.html")))
         .fallback_service(spa)
         .layer(middleware::from_fn(player_headers))
 }

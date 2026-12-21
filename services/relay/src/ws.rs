@@ -146,7 +146,7 @@ async fn authenticate(
     }
     let req: AuthRequest = serde_json::from_slice(&payload)
         .map_err(|_| (ErrorCode::ProtocolError, "Auth malformado"))?;
-    let claims = relay
+    let mut claims = relay
         .signer
         .verify(&req.token, unix_now())
         .map_err(|_| (ErrorCode::Unauthorized, "token inválido ou expirado"))?;
@@ -160,9 +160,21 @@ async fn authenticate(
     if relay.is_revoked(&claims) {
         return Err((ErrorCode::Unauthorized, "token revogado"));
     }
-    let room = relay
-        .room(&claims.room)
-        .ok_or((ErrorCode::RoomNotFound, "sala não encontrada"))?;
+    let room = if claims.room.starts_with(crate::api::CHANNEL_PREFIX) {
+        if !relay.channels_enabled() {
+            return Err((ErrorCode::Forbidden, "canais indisponíveis"));
+        }
+        if claims.role == Role::Viewer {
+            claims.nonce = random_id(12);
+        }
+        relay
+            .channel_room(&claims.room)
+            .ok_or((ErrorCode::RoomFull, "limite de canais atingido"))?
+    } else {
+        relay
+            .room(&claims.room)
+            .ok_or((ErrorCode::RoomNotFound, "sala não encontrada"))?
+    };
     if room.state() == RoomState::Closed {
         return Err((ErrorCode::RoomClosed, "sala encerrada"));
     }
