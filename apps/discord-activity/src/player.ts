@@ -43,6 +43,7 @@ export interface PlayerHooks {
   /** Converte um timestamp do servidor (µs) para o relógio local (ms). */
   serverToLocalMs(serverUs: number): number | null;
   requestKeyframe(): void;
+  onFrameRendered?(): void;
 }
 
 export class Player {
@@ -193,6 +194,7 @@ export class Player {
     this.stats.decoded.push(1, now);
     this.stats.framesDecoded++;
     frame.close();
+    if (this.ctx2d) this.hooks.onFrameRendered?.();
   }
 
   private configureAudio(init: AudioInit): void {
@@ -310,6 +312,9 @@ export class Player {
     this.video?.close();
     this.audio?.close();
     this.video = null;
+    this.videoInit = null;
+    this.videoSupported = null;
+    this.stats.decodeErrors = 0;
     this.audio = null;
     this.sentAtByPts.clear();
     this.audioSchedule = [];
