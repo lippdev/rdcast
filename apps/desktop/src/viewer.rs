@@ -119,6 +119,21 @@ pub fn open(ui: &AppWindow, room: Option<&SavedRoom>) -> anyhow::Result<()> {
     if focus() || ui.get_restarting() || ui.get_watching() {
         return Ok(());
     }
+    let main = ui.clone_strong();
+    let room = room.cloned();
+    slint::spawn_local(async move {
+        if let Err(e) = attach(&main, room.as_ref()).await {
+            tracing::error!(%e, "falha ao criar player");
+            main.set_watching(false);
+            main.set_stream_message_error(true);
+            main.set_stream_message("Falha no player. Verifique o WebView2 do Windows.".into());
+        }
+    })?;
+    ui.set_watching(true);
+    Ok(())
+}
+
+async fn attach(ui: &AppWindow, room: Option<&SavedRoom>) -> anyhow::Result<()> {
     let window = ViewerWindow::new()?;
     let weak = ui.as_weak();
     window.window().on_close_requested(move || {
@@ -127,6 +142,15 @@ pub fn open(ui: &AppWindow, room: Option<&SavedRoom>) -> anyhow::Result<()> {
         slint::CloseRequestResponse::KeepWindowShown
     });
     window.show()?;
+    // Slint may defer native window creation until the next event loop iteration.
+    let native = window.window().winit_window().await?;
+    if let Some(pos) = ui
+        .window()
+        .with_winit_window(|main| main.outer_position().ok())
+        .flatten()
+    {
+        native.set_outer_position(pos);
+    }
     let weak = ui.as_weak();
     let mut context = wry::WebContext::new(crate::paths::data_dir().map(|p| p.join("Player")));
     let mut builder = WebViewBuilder::new_with_web_context(&mut context)
@@ -155,23 +179,11 @@ pub fn open(ui: &AppWindow, room: Option<&SavedRoom>) -> anyhow::Result<()> {
     } else {
         builder=builder.with_html("<script>for(const m of ['ready','pip','dock','back'])window.ipc.postMessage(m)</script>");
     }
-    ui.set_watching(true);
-    let built = window.window().with_winit_window(|w| {
-        if let Some(pos) = ui
-            .window()
-            .with_winit_window(|main| main.outer_position().ok())
-            .flatten()
-        {
-            w.set_outer_position(pos);
-        }
-        builder.build(w)
-    });
-    let web = match built {
-        Some(Ok(web)) => web,
-        other => {
-            ui.set_watching(false);
+    let web = match builder.build(native.as_ref()) {
+        Ok(web) => web,
+        Err(e) => {
             let _ = window.hide();
-            anyhow::bail!("WebView2: {:?}", other.and_then(Result::err))
+            anyhow::bail!("WebView2: {e:?}")
         }
     };
     let weak = window.as_weak();
