@@ -6861,7 +6861,7 @@ checksum = "f1bddf1187be692e79c5ffeab891132dfb0f236ed36a43c7ed39f1165ee20191"
 
 [[package]]
 name = "vellcast-audio"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "opus",
  "thiserror 2.0.21",
@@ -6873,7 +6873,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-capture"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -6882,7 +6882,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-controller"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "gilrs",
  "tracing",
@@ -6890,7 +6890,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-core"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
@@ -6905,7 +6905,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-desktop"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "anyhow",
  "arboard",
@@ -6932,7 +6932,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-encoder"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "cc",
  "thiserror 2.0.21",
@@ -6942,7 +6942,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-entitlement"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "base64 0.23.1",
  "hmac 0.13.0",
@@ -6954,7 +6954,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-media-fixtures"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6965,7 +6965,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-perf"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "bytes",
  "futures-util",
@@ -6982,7 +6982,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-protocol"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "bytes",
  "serde",
@@ -6992,7 +6992,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-relay"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -7019,7 +7019,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-release-sign"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -7030,7 +7030,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-stage0-server"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -7048,7 +7048,7 @@ dependencies = [
 
 [[package]]
 name = "vellcast-transport"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 dependencies = [
  "anyhow",
  "bytes",

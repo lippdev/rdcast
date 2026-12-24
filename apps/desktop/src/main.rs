@@ -23,6 +23,7 @@ mod repaint;
 mod rooms;
 mod settings;
 mod startup;
+mod titlebar;
 mod tray;
 mod update_ui;
 mod updater;
@@ -379,14 +380,7 @@ fn wire_callbacks(ui: &AppWindow) {
         let _ = slint::quit_event_loop();
     });
 
-    let weak = ui.as_weak();
-    ui.on_drag_title(move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.window().with_winit_window(|w| {
-                let _ = w.drag_window();
-            });
-        }
-    });
+    titlebar::wire(ui);
     let weak = ui.as_weak();
     ui.on_minimize_window(move || {
         if let Some(ui) = weak.upgrade() {
