@@ -227,6 +227,18 @@ pub struct H264Encoder {
 unsafe impl Send for H264Encoder {}
 
 impl H264Encoder {
+    pub(crate) fn specific(
+        device: &ID3D11Device,
+        config: EncoderConfig,
+        desc: &EncoderDescriptor,
+    ) -> Result<Self, EncoderError> {
+        let candidate = candidates()
+            .into_iter()
+            .find(|c| &c.descriptor == desc)
+            .ok_or(EncoderError::NoEncoder)?;
+        Self::try_create(device, &config, candidate)
+    }
+
     /// Cria o encoder usando o mesmo dispositivo Direct3D 11 da captura.
     ///
     /// Tenta os candidatos em ordem (preferido, hardware, software) até um aceitar
@@ -533,6 +545,11 @@ impl H264Encoder {
             };
             // SAFETY: evento válido.
             let kind = unsafe { event.GetType() }.map_err(win("GetType"))?;
+            // SAFETY: the event remains alive until the end of the loop.
+            unsafe { event.GetStatus() }
+                .map_err(win("GetStatus"))?
+                .ok()
+                .map_err(win("MFT event"))?;
             if kind == METransformNeedInput.0 as u32 {
                 self.need_input += 1;
             } else if kind == METransformHaveOutput.0 as u32 {

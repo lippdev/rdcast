@@ -3,14 +3,16 @@
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_11_0,
-    D3D_FEATURE_LEVEL_11_1,
+    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_10_1,
+    D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
     D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11Multithread,
 };
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter, IDXGIDevice, IDXGIFactory1,
+};
 use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
 use windows::core::Interface;
 
@@ -33,12 +35,54 @@ unsafe impl Sync for D3dDevice {}
 
 impl D3dDevice {
     pub fn new() -> Result<Self, CaptureError> {
-        let device = create(D3D11_CREATE_DEVICE_FLAG(
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT.0 | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0,
-        ))
+        Self::on_adapter(None)
+    }
+
+    /// DXGI index, PCI vendor and dedicated VRAM. Prefer discrete GPUs on hybrid systems.
+    pub fn adapters() -> Vec<(u32, u32, usize)> {
+        let mut result = Vec::new();
+        // SAFETY: DXGI owns the returned COM references. No user pointers.
+        unsafe {
+            if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
+                for i in 0..32 {
+                    let Ok(adapter) = factory.EnumAdapters1(i) else {
+                        break;
+                    };
+                    if let Ok(d) = adapter.GetDesc1()
+                        && d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
+                    {
+                        result.push((i, d.VendorId, d.DedicatedVideoMemory));
+                    }
+                }
+            }
+        }
+        result.sort_by_key(|d| std::cmp::Reverse(d.2));
+        result
+    }
+
+    pub fn on_adapter(index: Option<u32>) -> Result<Self, CaptureError> {
+        let adapter: Option<IDXGIAdapter> = if let Some(i) = index {
+            // SAFETY: checked DXGI calls, including adapters removed since enumeration.
+            Some(
+                unsafe {
+                    CreateDXGIFactory1::<IDXGIFactory1>()
+                        .and_then(|f| f.EnumAdapters1(i))
+                        .and_then(|a| a.cast())
+                }
+                .map_err(|e| CaptureError::win("EnumAdapters1", e))?,
+            )
+        } else {
+            None
+        };
+        let device = create(
+            adapter.as_ref(),
+            D3D11_CREATE_DEVICE_FLAG(
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT.0 | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0,
+            ),
+        )
         .or_else(|err| {
             tracing::warn!(%err, "D3D11 sem VIDEO_SUPPORT; tentando sem");
-            create(D3D11_CREATE_DEVICE_BGRA_SUPPORT)
+            create(adapter.as_ref(), D3D11_CREATE_DEVICE_BGRA_SUPPORT)
         })?;
         if let Ok(mt) = device.cast::<ID3D11Multithread>() {
             // SAFETY: interface válida do dispositivo recém-criado.
@@ -65,7 +109,10 @@ impl D3dDevice {
     }
 }
 
-fn create(flags: D3D11_CREATE_DEVICE_FLAG) -> Result<ID3D11Device, CaptureError> {
+fn create(
+    adapter: Option<&IDXGIAdapter>,
+    flags: D3D11_CREATE_DEVICE_FLAG,
+) -> Result<ID3D11Device, CaptureError> {
     let levels = [
         D3D_FEATURE_LEVEL_11_1,
         D3D_FEATURE_LEVEL_11_0,
@@ -75,8 +122,12 @@ fn create(flags: D3D11_CREATE_DEVICE_FLAG) -> Result<ID3D11Device, CaptureError>
     // SAFETY: parâmetros válidos; saídas locais.
     unsafe {
         D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_HARDWARE,
+            adapter,
+            if adapter.is_some() {
+                D3D_DRIVER_TYPE_UNKNOWN
+            } else {
+                D3D_DRIVER_TYPE_HARDWARE
+            },
             HMODULE::default(),
             flags,
             Some(&levels),

@@ -58,6 +58,7 @@ struct Amd final: Session {
         enc->SetProperty(AMF_VIDEO_ENCODER_B_PIC_PATTERN, amf_int64(0));
         enc->SetProperty(AMF_VIDEO_ENCODER_IDR_PERIOD, amf_int64(c.gop));
         enc->SetProperty(AMF_VIDEO_ENCODER_LOWLATENCY_MODE, true);
+        enc->SetProperty(AMF_VIDEO_ENCODER_QUERY_TIMEOUT, amf_int64(10));
         enc->SetProperty(AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD, amf_int64(AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD_CBR));
         return bitrate(c.bps) && enc->Init(amf::AMF_SURFACE_NV12,c.w,c.h) == AMF_OK;
     }

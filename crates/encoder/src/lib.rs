@@ -8,12 +8,17 @@
 
 pub mod annexb;
 pub mod cpu_convert;
+pub mod selection;
 pub mod sizing;
 
 #[cfg(windows)]
 mod convert;
 #[cfg(windows)]
 mod mf;
+#[cfg(windows)]
+mod video;
+#[cfg(windows)]
+pub use video::{VideoEncoder, native_name};
 
 #[cfg(windows)]
 pub use mf::{H264Encoder, init_thread, list_encoders};

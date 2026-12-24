@@ -1,5 +1,5 @@
 //! Implementação Windows do pipeline: WGC → conversão NV12 na GPU → H.264
-//! (Media Foundation) → relay, com áudio WASAPI/Opus em paralelo.
+//! (AMF/NVENC/Quick Sync ou Media Foundation) → relay, com áudio WASAPI/Opus em paralelo.
 //!
 //! Threads:
 //! - `vellcast-pipeline`: dona do dispositivo D3D11, da captura e do encoder;
@@ -24,9 +24,10 @@ use vellcast_capture::slot::LatestSlot;
 use vellcast_capture::{
     CaptureError, CaptureOptions, CaptureTarget, CapturedFrame, Capturer, D3dDevice,
 };
+use vellcast_encoder::selection::{Backend, Choice, choices};
 use vellcast_encoder::sizing::fit_dimensions;
 use vellcast_encoder::{
-    EncodedFrame, EncoderConfig, EncoderError, H264Encoder, SubmitOutcome, Vendor,
+    EncodedFrame, EncoderConfig, EncoderError, SubmitOutcome, Vendor, VideoEncoder,
 };
 use vellcast_protocol::messages::{AudioInit, VideoInit};
 use vellcast_transport::{Publisher, PublisherConfig, PublisherEvent, SendOutcome};
@@ -224,38 +225,85 @@ type Events = Arc<EventSink>;
 struct Gpu {
     // Ordem de descarte: captura, encoder e por último o dispositivo.
     capturer: Capturer,
-    encoder: H264Encoder,
+    encoder: VideoEncoder,
+    choice: Choice,
+    last_output: Instant,
+    valid: bool,
+    inputs: u64,
     _device: D3dDevice,
 }
 
 fn open_gpu(config: &SessionConfig, shared: &Arc<Shared>, out_w: u32, out_h: u32) -> Result<Gpu> {
-    let device = D3dDevice::new().map_err(map_capture_error)?;
-    let encoder = H264Encoder::new(
-        &device.device,
-        EncoderConfig {
-            width: out_w,
-            height: out_h,
-            fps: config.quality.fps,
-            bitrate_kbps: config.quality.bitrate_kbps,
-            keyframe_interval_s: KEYFRAME_INTERVAL_S,
-            preferred: match &config.encoder {
-                EncoderPreference::Auto | EncoderPreference::HardwareOnly => None,
-                EncoderPreference::Named(n) | EncoderPreference::HardwareNamed(n) => {
-                    Some(n.clone())
-                }
-            },
-        },
-    )
-    .map_err(map_encoder_error)?;
-    if matches!(
-        &config.encoder,
+    select_gpu(config, shared, out_w, out_h, &[])
+}
+
+fn select_gpu(
+    config: &SessionConfig,
+    shared: &Arc<Shared>,
+    out_w: u32,
+    out_h: u32,
+    failed: &[Choice],
+) -> Result<Gpu> {
+    let preferred = match &config.encoder {
+        EncoderPreference::Named(n) | EncoderPreference::HardwareNamed(n) => Some(n.clone()),
+        _ => None,
+    };
+    let hardware_only = matches!(
+        config.encoder,
         EncoderPreference::HardwareOnly | EncoderPreference::HardwareNamed(_)
-    ) && !encoder.descriptor().hardware
-    {
-        return Err(CoreError::Encoder(
-            "GPU H.264 indisponível. Verifique o driver ou escolha um encoder de software.".into(),
-        ));
+    );
+    let cfg = EncoderConfig {
+        width: out_w,
+        height: out_h,
+        fps: config.quality.fps,
+        bitrate_kbps: config.quality.bitrate_kbps,
+        keyframe_interval_s: KEYFRAME_INTERVAL_S,
+        preferred,
+    };
+    let adapters = D3dDevice::adapters();
+    let mfts = vellcast_encoder::list_encoders().unwrap_or_default();
+    let mut last_error = CoreError::NoEncoder;
+    for choice in choices(
+        &adapters,
+        &mfts,
+        cfg.preferred.as_deref(),
+        hardware_only,
+        |id| vellcast_encoder::native_name(id).is_some(),
+    ) {
+        if failed.contains(&choice) {
+            continue;
+        }
+        if shared.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        match try_gpu(config, shared, &cfg, &choice) {
+            Ok(gpu) => {
+                tracing::info!(?choice, "testando saída H.264 com a captura selecionada");
+                return Ok(gpu);
+            }
+            Err(e) => {
+                tracing::warn!(?choice,%e,"não foi possível abrir captura e encoder");
+                last_error = e;
+            }
+        }
     }
+    Err(last_error)
+}
+
+fn try_gpu(
+    config: &SessionConfig,
+    shared: &Arc<Shared>,
+    cfg: &EncoderConfig,
+    choice: &Choice,
+) -> Result<Gpu> {
+    let device = D3dDevice::on_adapter(choice.adapter).map_err(map_capture_error)?;
+    let encoder = match &choice.backend {
+        Backend::Native(id) => VideoEncoder::native(&device.device, *id, cfg.clone()),
+        Backend::MediaFoundation(desc) => {
+            VideoEncoder::media_foundation(&device.device, cfg.clone(), desc)
+        }
+    }
+    .map_err(map_encoder_error)?;
     let target = match config.source.kind {
         SourceKind::Window => CaptureTarget::Window(config.source.id.0 as isize),
         SourceKind::Monitor => CaptureTarget::Monitor(config.source.id.0 as isize),
@@ -278,6 +326,10 @@ fn open_gpu(config: &SessionConfig, shared: &Arc<Shared>, out_w: u32, out_h: u32
     Ok(Gpu {
         capturer,
         encoder,
+        choice: choice.clone(),
+        last_output: Instant::now(),
+        valid: false,
+        inputs: 0,
         _device: device,
     })
 }
@@ -306,6 +358,8 @@ fn run(
 }
 
 struct Pipeline {
+    announced: bool,
+    failed: Vec<Choice>,
     config: SessionConfig,
     gpu: Gpu,
     out_w: u32,
@@ -405,23 +459,12 @@ impl Pipeline {
 
         let audio = start_audio(config, origin_ticks, &publisher, events);
 
-        events(SessionEvent::Started {
-            encoder: gpu.encoder.descriptor().name.clone(),
-            width: out_w,
-            height: out_h,
-            fps: config.quality.fps,
-        });
         shared
             .stats
             .set_targets(config.quality.bitrate_kbps, config.quality.fps);
-        if !gpu.encoder.descriptor().hardware {
-            events(SessionEvent::Warning {
-                message: "Nenhum encoder de hardware disponível: usando codificação por software, que consome CPU."
-                    .into(),
-            });
-        }
-
         Ok(Self {
+            announced: false,
+            failed: Vec::new(),
             config: config.clone(),
             gpu,
             out_w,
@@ -470,6 +513,9 @@ impl Pipeline {
                 return Some(fatal);
             }
             if shared.source_lost.load(Ordering::SeqCst) && self.waiting_source.is_none() {
+                if !self.announced {
+                    return Some("A fonte foi fechada antes de iniciar a transmissão.".into());
+                }
                 self.enter_waiting_source(shared, events);
             }
             if let Some(since) = self.waiting_source {
@@ -499,23 +545,35 @@ impl Pipeline {
             };
             let frame = shared.slot.take(timeout);
             let step = self.step(frame, shared, &mut out, &mut window);
-            if let Err(err) = step {
-                match err {
-                    EncoderError::DeviceLost if self.device_resets < MAX_DEVICE_RESETS => {
-                        self.device_resets += 1;
-                        events(SessionEvent::Warning {
-                            message:
-                                "O dispositivo gráfico foi reiniciado; retomando a transmissão."
-                                    .into(),
-                        });
-                        if let Err(e) = self.reopen_gpu(shared) {
-                            return Some(format!("falha ao recuperar o dispositivo gráfico: {e}"));
-                        }
-                    }
-                    other => return Some(format!("falha no encoder: {other}")),
-                }
+            if step.is_ok() {
+                self.flush_outputs(&mut out, shared, &mut window, events);
             }
-            self.flush_outputs(&mut out, shared, &mut window);
+            let stalled = self.gpu.last_output.elapsed() >= Duration::from_secs(3);
+            if step.is_err() || stalled {
+                out.clear();
+                let retry_device = matches!(step, Err(EncoderError::DeviceLost))
+                    && self.device_resets < MAX_DEVICE_RESETS;
+                let reason = step
+                    .err()
+                    .map(|e| e.to_string())
+                    .unwrap_or_else(|| "3 s sem vídeo H.264 válido".into());
+                tracing::warn!(choice=?self.gpu.choice,inputs=self.gpu.inputs,valid=self.gpu.valid,%reason,"falha no vídeo");
+                if retry_device {
+                    self.device_resets += 1;
+                } else {
+                    self.failed.push(self.gpu.choice.clone());
+                }
+                events(SessionEvent::Warning {
+                    message: "Recuperando vídeo…".into(),
+                });
+                if let Err(e) = self.reopen_gpu(shared) {
+                    tracing::error!(%e,"alternativas de vídeo esgotadas");
+                    return Some(format!(
+                        "Não foi possível transmitir vídeo ({reason}). Confira a tela selecionada e o driver de vídeo."
+                    ));
+                }
+                continue;
+            }
             window.maybe_publish(Instant::now(), &shared.stats, || self.side_stats());
             if self.last_adapt.elapsed() >= ADAPT_INTERVAL {
                 self.adapt(shared, events);
@@ -530,7 +588,8 @@ impl Pipeline {
         let live = shared.stats.snapshot();
         let signals = Signals {
             queue_bytes: net.queue_bytes,
-            network_dropped: (net.video_dropped + net.loss_reports).saturating_sub(self.prev_network_dropped),
+            network_dropped: (net.video_dropped + net.loss_reports)
+                .saturating_sub(self.prev_network_dropped),
             encoder_dropped: live
                 .frames_dropped
                 .saturating_sub(self.prev_encoder_dropped),
@@ -599,6 +658,7 @@ impl Pipeline {
         let (frame, pts_hns) = match frame {
             Some(frame) => {
                 window.captured += 1;
+                self.gpu.inputs += 1;
                 // FPS reduzido pela adaptação: descarta quadros que chegam antes do
                 // próximo intervalo (o mais recente fica guardado para repetição).
                 if self.target_fps < self.config.quality.fps {
@@ -666,6 +726,7 @@ impl Pipeline {
         out: &mut Vec<EncodedFrame>,
         shared: &Shared,
         window: &mut RateWindow,
+        events: &Events,
     ) {
         for frame in out.drain(..) {
             if let Some(pos) = self
@@ -678,6 +739,12 @@ impl Pipeline {
                 }
                 // Entradas mais antigas que esta não terão saída própria (descartadas pelo encoder).
                 self.inflight.drain(..pos);
+            }
+            if !self.gpu.valid
+                && (!frame.keyframe || !vellcast_encoder::annexb::starts_stream(&frame.data))
+            {
+                shared.keyframe.store(true, Ordering::Relaxed);
+                continue;
             }
             let codec = self.gpu.encoder.codec_string();
             if codec.is_some() && codec != self.video_codec {
@@ -696,6 +763,8 @@ impl Pipeline {
                 shared.keyframe.store(true, Ordering::Relaxed);
                 continue;
             }
+            // A full network queue is not an encoder failure.
+            self.gpu.last_output = Instant::now();
             let pts_us = (frame.pts_hns / 10).max(0) as u64;
             if self
                 .publisher
@@ -703,6 +772,36 @@ impl Pipeline {
                 == SendOutcome::Dropped
             {
                 shared.keyframe.store(true, Ordering::Relaxed);
+            } else {
+                if !self.gpu.valid {
+                    self.gpu.valid = true;
+                    let encoder = self.gpu.encoder.descriptor().name.clone();
+                    tracing::info!(%encoder,inputs=self.gpu.inputs,bytes=frame.data.len(),"primeiro IDR H.264 com SPS/PPS");
+                    if !self.announced {
+                        self.announced = true;
+                        events(SessionEvent::Started {
+                            encoder,
+                            width: self.out_w,
+                            height: self.out_h,
+                            fps: self.target_fps,
+                        });
+                    } else {
+                        events(SessionEvent::VideoRestarted {
+                            source: self.config.source.title.clone(),
+                            encoder,
+                            width: self.out_w,
+                            height: self.out_h,
+                            fps: self.target_fps,
+                        });
+                    }
+                    if !self.gpu.encoder.descriptor().hardware {
+                        events(SessionEvent::Warning {
+                            message:
+                                "Usando a CPU para codificar o vídeo. O consumo pode aumentar."
+                                    .into(),
+                        });
+                    }
+                }
             }
             window.encoded += 1;
             window.bytes += frame.data.len() as u64;
@@ -913,13 +1012,7 @@ impl Pipeline {
         shared
             .stats
             .set_targets(self.config.quality.bitrate_kbps, self.config.quality.fps);
-        events(SessionEvent::VideoRestarted {
-            source: self.config.source.title.clone(),
-            encoder: self.gpu.encoder.descriptor().name.clone(),
-            width: self.out_w,
-            height: self.out_h,
-            fps: self.config.quality.fps,
-        });
+        self.failed.clear();
         if self.config.source.process_id != previous_pid {
             // "Só o aplicativo" acompanha a janela compartilhada.
             self.sync_audio(events);
@@ -964,7 +1057,8 @@ impl Pipeline {
         // O quadro guardado pertence ao dispositivo perdido.
         self.last_frame = None;
         while shared.slot.take(Duration::ZERO).is_some() {}
-        let fresh = open_gpu(&self.config, shared, self.out_w, self.out_h)?;
+        let fresh = select_gpu(&self.config, shared, self.out_w, self.out_h, &self.failed)?;
+        self.video_codec = None;
         drop(std::mem::replace(&mut self.gpu, fresh));
         // O encoder novo nasce com o bitrate configurado; reaplica o alvo da adaptação.
         if self.runtime_bitrate != Some(false)

@@ -175,3 +175,40 @@ fn encodes_synthetic_frames_with_sps_idr_and_forced_keyframe() {
         "keyframe sob demanda não apareceu perto do quadro {forced_at}"
     );
 }
+
+#[test]
+#[cfg(native_video)]
+#[ignore = "requires a physical AMD, Intel or NVIDIA GPU"]
+fn driver_emits_decodable_idrs_at_1080p60() {
+    use vellcast_encoder::{VideoEncoder, annexb::starts_stream};
+    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+    let dev = device();
+    let dxgi: IDXGIDevice = dev.cast().expect("DXGI");
+    // SAFETY: device and adapter remain valid through the descriptor query.
+    let id = unsafe { dxgi.GetAdapter().unwrap().GetDesc().unwrap().VendorId };
+    let mut encoder = VideoEncoder::native(
+        &dev,
+        id,
+        EncoderConfig {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate_kbps: 10000,
+            keyframe_interval_s: 2,
+            preferred: None,
+        },
+    )
+    .expect("native encoder");
+    let tex = bgra_texture(&dev, 1920, 1080, 10);
+    let mut out = Vec::new();
+    for i in 0..60 {
+        let force = i == 0 || i == 30;
+        encoder
+            .submit(&tex, 1920, 1080, i * 10_000_000 / 60, force, &mut out)
+            .expect("encode");
+        let frame = out.pop().expect("frame");
+        if force {
+            assert!(frame.keyframe && starts_stream(&frame.data));
+        }
+    }
+}

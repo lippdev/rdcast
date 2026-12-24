@@ -66,4 +66,4 @@ jobs:
           name: RdCast-Windows-x64
           path: RdCast.exe
           if-no-files-found: error
-      - run: cargo test --release --locked -p vellcast-desktop -p vellcast-encoder -p vellcast-core --lib --bins
+      - run: cargo test --release --locked -p vellcast-desktop -p vellcast-encoder -p vellcast-core --lib --bins --test windows_encoder

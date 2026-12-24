@@ -461,7 +461,11 @@ fn on_session_event(ui: &AppWindow, event: SessionEvent) {
         }
         SessionEvent::Warning { message } => {
             if active {
-                set_live_message(ui, &message, false);
+                if ui.get_starting() {
+                    set_stream_message(ui, &message, false);
+                } else {
+                    set_live_message(ui, &message, false);
+                }
                 crate::live_controls::on_warning(ui);
             }
         }
@@ -597,7 +601,7 @@ fn start_stream(ui: &AppWindow) {
         audio = AudioMode::Off;
     }
     let encoder = if prefs.encoder.is_empty() || !encoders.iter().any(|e| e.name == prefs.encoder) {
-        EncoderPreference::HardwareOnly
+        EncoderPreference::Auto
     } else if encoders
         .iter()
         .any(|e| e.name == prefs.encoder && e.hardware)

@@ -200,3 +200,27 @@ mod tests {
         assert!(params.is_complete());
     }
 }
+
+/// Only announce a stream when a late joiner can start decoding it.
+pub fn starts_stream(data: &[u8]) -> bool {
+    let mut sps = false;
+    let mut pps = false;
+    for n in nal_units(data) {
+        match nal_type(n) {
+            NAL_SPS => sps = codec_string(n).is_some(),
+            NAL_PPS => pps = n.len() > 1,
+            NAL_IDR => return sps && pps && n.len() > 1,
+            _ => {}
+        }
+    }
+    false
+}
+#[test]
+fn startup_requires_headers_before_idr() {
+    let headers = [0, 0, 1, 0x67, 100, 1, 42, 0, 0, 1, 0x68, 1];
+    let idr = [0, 0, 1, 0x65, 1];
+    assert!(starts_stream(&[&headers[..], &idr[..]].concat()));
+    assert!(!starts_stream(&[&idr[..], &headers[..]].concat()));
+    assert!(!starts_stream(&headers));
+    assert!(!starts_stream(&idr));
+}
