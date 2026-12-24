@@ -1,14 +1,14 @@
 // Tile individual de uma live no modo Multi-Live do RdCast.
 // Prioriza WebRTC Direct (UDP, ~20 ms Brasil↔Brasil, <video> nativo sem stutter)
 // com sinalização pelo relay e fallback automático para WebSocket + WebCodecs
-// caso o transmissor seja o app desktop ou haja NAT estrito.
+// quando a conexão direta não entrega imagem.
 
 import { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
 import { Connection, wsUrl, type ConnectionStatus } from './connection';
 import { watchHubStream } from './hub';
 import { Player } from './player';
-import { MessageType } from './protocol';
+import { MessageType, type Packet } from './protocol';
 import { MAX_RTC_BITRATE_BPS, RTC_ICE_SERVERS, tuneSdpForQuality } from './publisher';
 
 export interface TileStats {
@@ -110,6 +110,8 @@ export function StreamTile({
     let pendingIce: RTCIceCandidateInit[] = [];
     let fallbackTimer: number | undefined;
     let fallbackRequested = false;
+    let videoInit: Packet | undefined;
+    let audioInit: Packet | undefined;
     let prevBytes = 0;
     let prevStatsAt = 0;
     const rtcSupported = typeof RTCPeerConnection !== 'undefined';
@@ -132,6 +134,7 @@ export function StreamTile({
 
     const closeRtc = () => {
       window.clearTimeout(fallbackTimer);
+      video.onloadeddata = video.onresize = null;
       pendingIce = [];
       if (pc) {
         try {
@@ -152,10 +155,21 @@ export function StreamTile({
       closeRtc();
       modeRef.current = 'ws';
       setMode('ws');
+      setHasFrame(false);
+      if (videoInit) player.handle(videoInit);
+      if (audioInit) player.handle(audioInit);
       conn?.sendSignal({ kind: 'ws_fallback' });
+      conn?.requestKeyframe();
+    };
+
+    const waitForVideo = () => {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = window.setTimeout(triggerWsFallback, RTC_FALLBACK_MS);
     };
 
     const startRtcJoin = () => {
+      setHasFrame(false);
+      videoInit = audioInit = undefined;
       if (!rtcSupported || fallbackRequested) {
         conn?.sendSignal({ kind: 'ws_fallback' });
         return;
@@ -164,12 +178,7 @@ export function StreamTile({
       modeRef.current = 'rtc';
       setMode('rtc');
       conn?.sendSignal({ kind: 'rtc_join' });
-      window.clearTimeout(fallbackTimer);
-      fallbackTimer = window.setTimeout(() => {
-        if (!pc || (pc.connectionState !== 'connected' && pc.iceConnectionState !== 'connected')) {
-          triggerWsFallback();
-        }
-      }, RTC_FALLBACK_MS);
+      waitForVideo();
     };
 
     const handleSignal = async (payload: Uint8Array) => {
@@ -183,7 +192,11 @@ export function StreamTile({
       if (!kind || fallbackRequested) return;
 
       if (kind === 'offer' && typeof msg.sdp === 'string') {
+        const earlyIce = pc ? [] : pendingIce;
         closeRtc();
+        pendingIce = earlyIce;
+        setHasFrame(false);
+        waitForVideo();
         const nextPc = new RTCPeerConnection({
           iceServers: RTC_ICE_SERVERS,
           bundlePolicy: 'max-bundle',
@@ -192,14 +205,16 @@ export function StreamTile({
         pc = nextPc;
 
         const remoteStream = new MediaStream();
+        // A track (especially audio) can arrive before the first decodable image.
+        video.onloadeddata = video.onresize = () => {
+          if (pc !== nextPc || !video.videoWidth || video.readyState < 2) return;
+          window.clearTimeout(fallbackTimer);
+          setHasFrame(true);
+        };
         nextPc.ontrack = (ev) => {
-          const stream = ev.streams[0];
-          if (stream) {
-            video.srcObject = stream;
-          } else {
-            remoteStream.addTrack(ev.track);
-            video.srcObject = remoteStream;
-          }
+          if (pc !== nextPc) return;
+          remoteStream.addTrack(ev.track);
+          if (video.srcObject !== remoteStream) video.srcObject = remoteStream;
           video.muted = !(audioActiveRef.current && audioUnlockedRef.current);
           video.volume = volumeRef.current;
           void video.play().catch(() => {
@@ -207,28 +222,23 @@ export function StreamTile({
             video.muted = true;
             void video.play().catch(() => undefined);
           });
-          window.clearTimeout(fallbackTimer);
-          modeRef.current = 'rtc';
-          setMode('rtc');
-          setHasFrame(true);
         };
 
         nextPc.onicecandidate = (ev) => {
-          if (ev.candidate) {
+          if (pc === nextPc && ev.candidate) {
             conn?.sendSignal({ kind: 'ice', candidate: ev.candidate.toJSON() });
           }
         };
 
         nextPc.onconnectionstatechange = () => {
-          if (nextPc.connectionState === 'connected') {
-            window.clearTimeout(fallbackTimer);
-          } else if (nextPc.connectionState === 'failed') {
+          if (pc === nextPc && nextPc.connectionState === 'failed') {
             triggerWsFallback();
           }
         };
 
         try {
           await nextPc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+          if (pc !== nextPc) return;
           for (const cand of pendingIce.splice(0)) {
             await nextPc.addIceCandidate(cand).catch(() => undefined);
           }
@@ -237,9 +247,9 @@ export function StreamTile({
             ? tuneSdpForQuality(answer.sdp, MAX_RTC_BITRATE_BPS)
             : answer.sdp;
           await nextPc.setLocalDescription({ type: 'answer', sdp: tunedAnswer });
-          conn?.sendSignal({ kind: 'answer', sdp: tunedAnswer });
+          if (pc === nextPc) conn?.sendSignal({ kind: 'answer', sdp: tunedAnswer });
         } catch {
-          triggerWsFallback();
+          if (pc === nextPc) triggerWsFallback();
         }
         return;
       }
@@ -262,13 +272,10 @@ export function StreamTile({
             void handleSignal(p.payload);
             return;
           }
-          // Se o transmissor já está enviando mídia WebCodecs (ex.: app desktop), usa modo WS direto.
-          if (p.header.type === MessageType.VideoInit && modeRef.current === 'rtc' && !pc) {
-            fallbackRequested = true;
-            window.clearTimeout(fallbackTimer);
-            modeRef.current = 'ws';
-            setMode('ws');
-          }
+          // Other viewers can be on WS while this viewer negotiates UDP.
+          // Keep only codec configuration so fallback can decode the next IDR.
+          if (p.header.type === MessageType.VideoInit) videoInit = p;
+          if (p.header.type === MessageType.AudioInit) audioInit = p;
           if (modeRef.current === 'ws') {
             player.handle(p);
           }

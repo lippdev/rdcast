@@ -33,7 +33,7 @@ mkdir -p "$OUT_DIR"
 SHORT_SHA="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo local)"
 PRIVATE_EXE="$OUT_DIR/RdCast-Privado-${VERSION}-${SHORT_SHA}.exe"
 
-python3 - "$RAW_EXE" "$PRIVATE_EXE" "$HUB_KEY" <<'PY'
+python3 - "$RAW_EXE" "$PRIVATE_EXE" "$HUB_KEY" "$REPO_ROOT/infrastructure/licenses/video-sdk.txt" <<'PY'
 import pathlib, struct, sys
 
 src, dst, key = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3].encode('utf-8')
@@ -44,7 +44,8 @@ if not data.startswith(b'MZ'):
 if len(data) >= 12 and data[-8:] == b'RDHUB001':
     out = data
 else:
-    out = data + key + struct.pack('<I', len(key)) + b'RDHUB001'
+    notices = pathlib.Path(sys.argv[4]).read_bytes()
+    out = data + notices + key + struct.pack('<I', len(key)) + b'RDHUB001'
 dst.write_bytes(out)
 dst.chmod(0o600)
 PY
