@@ -46,8 +46,26 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public static class RdWindow {
-            [DllImport("user32.dll", CharSet=CharSet.Unicode)]
-            public static extern IntPtr FindWindow(string cls, string title);
+            public delegate bool Visit(IntPtr hwnd, IntPtr arg);
+            [DllImport("user32.dll")]
+            public static extern bool EnumWindows(Visit visitor, IntPtr arg);
+            [DllImport("user32.dll")]
+            public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+            [DllImport("user32.dll")]
+            public static extern bool IsWindowVisible(IntPtr hwnd);
+            public static bool Minimized(uint pid) {
+              bool found = false;
+              EnumWindows((hwnd, arg) => {
+                uint owner;
+                GetWindowThreadProcessId(hwnd, out owner);
+                if (owner == pid && IsWindowVisible(hwnd)) {
+                  Console.WriteLine($"HWND {hwnd} minimized={IsIconic(hwnd)}");
+                  found |= IsIconic(hwnd);
+                }
+                return true;
+              }, IntPtr.Zero);
+              return found;
+            }
             [DllImport("user32.dll")]
             public static extern bool IsIconic(IntPtr hwnd);
           }
@@ -55,8 +73,7 @@ jobs:
           $mini = Start-Process .\RdCast.exe -ArgumentList '--minimized' -PassThru
           try {
             Start-Sleep 8
-            $hwnd = [RdWindow]::FindWindow($null, 'RdCast')
-            if ($mini.HasExited -or ![RdWindow]::IsIconic($hwnd)) { throw 'Minimized startup failed' }
+            if ($mini.HasExited -or ![RdWindow]::Minimized($mini.Id)) { throw 'Minimized startup failed' }
             Write-Output 'Minimized startup verified'
           } finally {
             if (!$mini.HasExited) { $mini.Kill() }

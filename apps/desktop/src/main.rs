@@ -147,7 +147,8 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or_default();
 
     // Antes de criar a janela: a janela nativa precisa nascer opaca (issue #6).
-    repaint::select_opaque_backend();
+    let mode = updater::WindowMode::startup(std::env::args_os().skip(1), settings.start_minimized);
+    repaint::select_opaque_backend(mode == updater::WindowMode::Visible);
     let ui = AppWindow::new()?;
     ui.set_provisioned(private);
     apply_settings_to_ui(&ui, &settings);
@@ -171,7 +172,6 @@ fn main() -> anyhow::Result<()> {
     let controller = start_controller(&ui, &settings);
     track_window_focus(&ui);
 
-    let mode = updater::WindowMode::startup(std::env::args_os().skip(1), settings.start_minimized);
     let start_hidden = mode == updater::WindowMode::Tray;
     STATE.with(|s| {
         *s.borrow_mut() = Some(UiState {
@@ -443,7 +443,6 @@ fn show_window(ui: &AppWindow) {
 }
 
 fn show_window_in_state(ui: &AppWindow, minimized: bool) {
-    ui.window().set_minimized(minimized);
     if let Err(e) = ui.show() {
         tracing::error!(%e, "falha ao mostrar a janela");
         return;
@@ -457,6 +456,18 @@ fn show_window_in_state(ui: &AppWindow, minimized: bool) {
         }
     });
     with_state(|st| st.window_visible = true);
+    if minimized {
+        // The first native ShowWindow can override a minimize request during creation.
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
+            if let Some(ui) = weak.upgrade()
+                && with_state(|st| st.window_visible).unwrap_or(false)
+            {
+                ui.window().set_minimized(true);
+                ui.window().with_winit_window(|w| w.set_minimized(true));
+            }
+        });
+    }
     if !ui.get_live() && !ui.get_starting() {
         if !ui.get_joining()
             && let Some(link) = provision::link()

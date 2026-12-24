@@ -77,9 +77,9 @@ pub(crate) fn on_window_event(
 /// e no Windows o winit chama `DwmEnableBlurBehindWindow`: todo pixel que o app
 /// não pintou fica transparente. Com a janela opaca, uma falha de pintura não
 /// mostra a área de trabalho por baixo. `SLINT_BACKEND` continua valendo.
-pub(crate) fn select_opaque_backend() {
+pub(crate) fn select_opaque_backend(active: bool) {
     let selected = slint::BackendSelector::new()
-        .with_winit_window_attributes_hook(|attributes| attributes.with_transparent(false))
+        .with_winit_window_attributes_hook(move |attributes| attributes.with_transparent(false).with_active(active))
         .select();
     if let Err(e) = selected {
         tracing::warn!(%e, "não foi possível configurar a janela opaca; usando o padrão");
