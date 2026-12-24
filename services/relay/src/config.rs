@@ -60,6 +60,9 @@ pub struct Config {
     pub ws_per_sec: f64,
     /// Diretório do player web (S-011) servido em `/` e `/watch`. `None` desativa.
     pub static_dir: Option<PathBuf>,
+    /// Diretório de atualizações do app desktop (`/api/hub/desktop/*`).
+    /// Padrão: `<pasta do DB>/updates` quando `RDCAST_DB_PATH` está definido.
+    pub updates_dir: Option<PathBuf>,
     /// Agrupa as mensagens pendentes de cada espectador em uma única escrita
     /// (`VELLCAST_BATCH_WRITES=0` desliga; usado para comparar no benchmark).
     pub batch_writes: bool,
@@ -102,6 +105,7 @@ impl Config {
             ws_burst: 20.0,
             ws_per_sec: 5.0,
             static_dir: None,
+            updates_dir: None,
             batch_writes: true,
             cloud_entitlement_key: None,
         }
@@ -161,6 +165,16 @@ impl Config {
         c.room_idle_ttl = secs("RDCAST_ROOM_IDLE_TTL_SECS", "VELLCAST_ROOM_IDLE_TTL_SECS", c.room_idle_ttl)?;
         c.viewer_token_ttl = secs("RDCAST_VIEWER_TOKEN_TTL_SECS", "VELLCAST_VIEWER_TOKEN_TTL_SECS", c.viewer_token_ttl)?;
         c.static_dir = static_dir_from_env();
+        c.updates_dir = env_var("RDCAST_UPDATES_DIR", "VELLCAST_UPDATES_DIR")
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                c.db_path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .map(|d| d.join("updates"))
+            });
         c.cloud_entitlement_key = match env_var("RDCAST_CLOUD_ENTITLEMENT_KEY", "VELLCAST_CLOUD_ENTITLEMENT_KEY") {
             Some(k) if k.is_empty() => None,
             Some(k) if k.len() < vellcast_entitlement::MIN_KEY_LEN => bail!(

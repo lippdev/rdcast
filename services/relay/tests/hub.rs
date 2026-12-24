@@ -169,3 +169,52 @@ async fn hub_can_create_join_share_and_delete_extra_rooms() {
     .await;
     assert_eq!(status, 204);
 }
+
+#[tokio::test]
+async fn hub_serves_authenticated_desktop_updates() {
+    let dir = std::env::temp_dir().join(format!("rdcast-upd-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut config = Config::with_secret(SECRET.to_vec());
+    config.hub_key = Some(HUB_KEY.to_owned());
+    config.updates_dir = Some(dir.clone());
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let relay = Relay::with_store(config, store);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(vellcast_relay::serve(Arc::clone(&relay), listener));
+
+    // Sem chave: 401.
+    let (status, _) = req(addr, "GET", "/api/hub/desktop/latest", None, None).await;
+    assert_eq!(status, 401);
+    let (status, _) = req(addr, "GET", "/api/hub/desktop/download", None, None).await;
+    assert_eq!(status, 401);
+
+    // Sem atualização publicada: 404.
+    let (status, _) = req(addr, "GET", "/api/hub/desktop/latest", Some(HUB_KEY), None).await;
+    assert_eq!(status, 404);
+
+    // Publica manifesto + binário de teste.
+    let payload = b"MZ-fake-rdcast-exe-payload";
+    std::fs::write(dir.join("RdCast.exe"), payload).unwrap();
+    let sha = "a".repeat(64);
+    let manifest = format!(
+        r#"{{"version":"0.2.0-alpha.2","sha256":"{sha}","notes":"WebRTC UDP + auto-update"}}"#
+    );
+    std::fs::write(dir.join("latest.json"), manifest).unwrap();
+
+    let (status, body) = req(addr, "GET", "/api/hub/desktop/latest", Some(HUB_KEY), None).await;
+    assert_eq!(status, 200);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["version"], "0.2.0-alpha.2");
+    assert_eq!(json["sha256"], sha);
+    assert_eq!(json["size"], payload.len() as u64);
+    assert_eq!(json["downloadPath"], "/api/hub/desktop/download");
+
+    let (status, bin) = req(addr, "GET", "/api/hub/desktop/download", Some(HUB_KEY), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(bin.as_bytes(), payload);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

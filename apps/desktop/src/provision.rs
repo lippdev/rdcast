@@ -19,12 +19,14 @@ fn key(mut file: impl Read + Seek) -> Option<String> {
     crate::relay_api::is_safe_id(&token).then_some(token)
 }
 
-pub fn link() -> Option<String> {
+pub fn hub_credentials() -> Option<(String, String)> {
     let token = key(std::fs::File::open(std::env::current_exe().ok()?).ok()?)?;
-    Some(format!(
-        "{}#chave={token}",
-        crate::settings::DEFAULT_RELAY_URL
-    ))
+    Some((crate::settings::DEFAULT_RELAY_URL.to_owned(), token))
+}
+
+pub fn link() -> Option<String> {
+    let (base, token) = hub_credentials()?;
+    Some(format!("{base}#chave={token}"))
 }
 
 #[test]

@@ -374,6 +374,9 @@ impl Pipeline {
             let _guard = runtime.enter();
             let mut publisher_config =
                 PublisherConfig::new(config.relay_ws_url.clone(), config.publisher_token.clone());
+            publisher_config.direct = true;
+            publisher_config.queue_max_items = 40;
+            publisher_config.queue_max_bytes = 2 * 1024 * 1024;
             publisher_config.display_name = config.display_name.clone();
             Publisher::connect(publisher_config)
         };
@@ -527,14 +530,14 @@ impl Pipeline {
         let live = shared.stats.snapshot();
         let signals = Signals {
             queue_bytes: net.queue_bytes,
-            network_dropped: net.video_dropped.saturating_sub(self.prev_network_dropped),
+            network_dropped: (net.video_dropped + net.loss_reports).saturating_sub(self.prev_network_dropped),
             encoder_dropped: live
                 .frames_dropped
                 .saturating_sub(self.prev_encoder_dropped),
             rtt_ms: (net.last_rtt_us > 0).then(|| net.last_rtt_us as f32 / 1000.0),
             encode_ms: live.encode_ms_avg,
         };
-        self.prev_network_dropped = net.video_dropped;
+        self.prev_network_dropped = net.video_dropped + net.loss_reports;
         self.prev_encoder_dropped = live.frames_dropped;
         let now_ms = self.started.elapsed().as_millis() as u64;
         let Some(change) = self.adapter.update(now_ms, signals) else {

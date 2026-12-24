@@ -10,6 +10,7 @@
 //! As chamadas de envio não bloqueiam e podem vir da thread do encoder.
 
 pub mod queue;
+mod rtc;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,8 @@ use crate::queue::{PushOutcome, SendQueue};
 
 #[derive(Debug, Clone)]
 pub struct PublisherConfig {
+    /// Negotiate direct WebRTC media. Keep the WebSocket for signaling and fallback.
+    pub direct: bool,
     /// URL do relay, ex.: `wss://relay.exemplo.com/ws`.
     pub url: String,
     pub token: String,
@@ -48,6 +51,7 @@ impl PublisherConfig {
     pub fn new(url: impl Into<String>, token: impl Into<String>) -> Self {
         Self {
             url: url.into(),
+            direct: false,
             token: token.into(),
             // ~2 s de 1080p60 + áudio.
             queue_max_items: 240,
@@ -106,6 +110,7 @@ struct Stats {
     messages_sent: AtomicU64,
     bytes_sent: AtomicU64,
     video_dropped: AtomicU64,
+    loss_reports: AtomicU64,
     audio_dropped: AtomicU64,
     reconnects: AtomicU64,
     last_rtt_us: AtomicU64,
@@ -116,6 +121,7 @@ pub struct StatsSnapshot {
     pub messages_sent: u64,
     pub bytes_sent: u64,
     pub video_dropped: u64,
+    pub loss_reports: u64,
     pub audio_dropped: u64,
     pub reconnects: u64,
     pub last_rtt_us: u64,
@@ -124,9 +130,11 @@ pub struct StatsSnapshot {
 }
 
 struct Shared {
+    media: tokio::sync::broadcast::Sender<Bytes>,
+    relay_media: AtomicBool,
     queue: Mutex<SendQueue>,
     notify: Notify,
-    stats: Stats,
+    stats: Arc<Stats>,
     sequence: AtomicU32,
     video_init: Mutex<Option<Bytes>>,
     audio_init: Mutex<Option<Bytes>>,
@@ -165,12 +173,15 @@ impl Publisher {
     pub fn connect(config: PublisherConfig) -> (Self, mpsc::Receiver<PublisherEvent>) {
         let (events, rx) = mpsc::channel(64);
         let shared = Arc::new(Shared {
+            // ~1,1 s de vídeo 60 fps + áudio Opus 50 pkt/s (zero-copy `Bytes`).
+            media: tokio::sync::broadcast::channel(128).0,
+            relay_media: AtomicBool::new(!config.direct),
             queue: Mutex::new(SendQueue::new(
                 config.queue_max_items,
                 config.queue_max_bytes,
             )),
             notify: Notify::new(),
-            stats: Stats::default(),
+            stats: Arc::default(),
             sequence: AtomicU32::new(0),
             video_init: Mutex::new(None),
             audio_init: Mutex::new(None),
@@ -192,6 +203,7 @@ impl Publisher {
             &self.shared.audio_init
         };
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
+        if !self.shared.relay_media.load(Ordering::Acquire){return;}
         self.shared.queue().push_control(msg);
         self.shared.notify.notify_one();
     }
@@ -222,6 +234,8 @@ impl Publisher {
                 .fetch_add(1, Ordering::Relaxed);
             return SendOutcome::Dropped;
         };
+        if self.shared.media.receiver_count()>0 {let _=self.shared.media.send(msg.clone());}
+        if !self.shared.relay_media.load(Ordering::Acquire){return SendOutcome::Queued;}
         let outcome = self.shared.queue().push_video(msg, keyframe);
         self.finish_push(outcome, &self.shared.stats.video_dropped)
     }
@@ -238,6 +252,8 @@ impl Publisher {
                 .fetch_add(1, Ordering::Relaxed);
             return SendOutcome::Dropped;
         };
+        if self.shared.media.receiver_count()>0 {let _=self.shared.media.send(msg.clone());}
+        if !self.shared.relay_media.load(Ordering::Acquire){return SendOutcome::Queued;}
         let outcome = self.shared.queue().push_audio(msg);
         self.finish_push(outcome, &self.shared.stats.audio_dropped)
     }
@@ -266,6 +282,7 @@ impl Publisher {
             messages_sent: l(&s.messages_sent),
             bytes_sent: l(&s.bytes_sent),
             video_dropped: l(&s.video_dropped),
+            loss_reports: l(&s.loss_reports),
             audio_dropped: l(&s.audio_dropped),
             reconnects: l(&s.reconnects),
             last_rtt_us: l(&s.last_rtt_us),
@@ -363,11 +380,11 @@ fn error_from(payload: &[u8]) -> (ErrorCode, String) {
         })
 }
 
-async fn session(shared: &Shared, config: &PublisherConfig, reconnect: bool) -> Outcome {
+async fn session(shared: &Arc<Shared>, config: &PublisherConfig, reconnect: bool) -> Outcome {
     let retry = |reason: String, authed| Outcome::Retry { reason, authed };
     let ws = match tokio::time::timeout(
         config.connect_timeout,
-        tokio_tungstenite::connect_async(config.url.as_str()),
+        tokio_tungstenite::connect_async_with_config(config.url.as_str(),None,true),
     )
     .await
     {
@@ -409,12 +426,14 @@ async fn session(shared: &Shared, config: &PublisherConfig, reconnect: bool) -> 
     shared.emit(PublisherEvent::Connected { session_id });
 
     // Reenvia a configuração e recomeça o vídeo a partir de um keyframe.
+    shared.relay_media.store(!config.direct,Ordering::Release);
+    let mut peers=rtc::Peers::new();
     shared.queue().reset_for_reconnect();
     let inits: Vec<Bytes> = [&shared.video_init, &shared.audio_init]
         .iter()
         .filter_map(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).clone())
         .collect();
-    for init in inits {
+    for init in inits.into_iter().filter(|_|!config.direct) {
         let mut data = init.to_vec();
         if reconnect {
             let f = u16::from_le_bytes([data[2], data[3]]) | flags::DISCONTINUITY;
@@ -471,6 +490,11 @@ async fn session(shared: &Shared, config: &PublisherConfig, reconnect: bool) -> 
                     return retry(format!("falha no ping: {e}"), true);
                 }
             }
+            Some(signal)=peers.rx.recv()=>{
+                if let Ok(body)=serde_json::to_vec(&signal)
+                    && let Ok(pkt)=encode(&shared.header(MessageType::Signal,0,0),&body)
+                    && let Err(e)=sink.send(Message::Binary(pkt)).await{return retry(e.to_string(),true);}
+            }
             incoming = source.next() => {
                 let data = match incoming {
                     Some(Ok(Message::Binary(d))) => d,
@@ -480,6 +504,20 @@ async fn session(shared: &Shared, config: &PublisherConfig, reconnect: bool) -> 
                 };
                 let Ok((h, p)) = decode(&data, MAX_MESSAGE_LEN) else { continue };
                 match h.kind {
+                    MessageType::Signal if config.direct=>{
+                        if let Ok(msg)=serde_json::from_slice::<serde_json::Value>(&p){
+                            if msg["kind"]=="ws_fallback" {
+                                shared.relay_media.store(true,Ordering::Release);
+                                for slot in [&shared.video_init,&shared.audio_init]{
+                                    if let Some(data)=slot.lock().unwrap_or_else(|e|e.into_inner()).clone(){
+                                        shared.queue().push_control(data);
+                                    }
+                                }
+                                shared.emit(PublisherEvent::KeyframeRequested);
+                            }
+                            peers.signal(shared,msg);
+                        }
+                    }
                     MessageType::KeyframeRequest => shared.emit(PublisherEvent::KeyframeRequested),
                     MessageType::Pong if p.len() >= 8 => {
                         let mut t = [0u8; 8];

@@ -40,7 +40,9 @@ async fn main() -> Result<()> {
         "mídia carregada"
     );
 
-    let (publisher, mut events) = Publisher::connect(PublisherConfig::new(url, token));
+    let mut config = PublisherConfig::new(url, token);
+    config.direct = std::env::var_os("RDCAST_DIRECT").is_some();
+    let (publisher, mut events) = Publisher::connect(config);
     publisher.set_video_init(&fixture.video_init);
     if let Some(audio) = &fixture.audio_init {
         publisher.set_audio_init(audio);

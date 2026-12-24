@@ -701,6 +701,7 @@ fn end_live(ui: &AppWindow, message: Option<&str>) {
         }
     }
     sync_live(ui);
+    crate::update_ui::apply_staged_if_idle(ui);
 }
 
 /// Propaga o estado "ao vivo" para janela, barra lateral, bandeja e timer.

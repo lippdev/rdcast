@@ -9,6 +9,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+webrtc = "0.14"
 vellcast-protocol.workspace = true
 bytes.workspace = true
 futures-util.workspace = true

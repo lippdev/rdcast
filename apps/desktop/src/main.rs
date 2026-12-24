@@ -79,6 +79,7 @@ pub(crate) struct UiState {
     engine: Option<engine::Engine>,
     live: Option<actions::LiveSession>,
     live_timer: Option<slint::Timer>,
+    update_timer: Option<slint::Timer>,
 }
 
 thread_local! {
@@ -121,6 +122,7 @@ fn main() -> anyhow::Result<()> {
         None => tracing_subscriber::fmt().with_env_filter(filter()).init(),
     }
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "RdCast iniciado");
+    updater::cleanup_old_binary();
 
     let settings_path = settings::default_path();
     let settings = match &settings_path {
@@ -185,10 +187,12 @@ fn main() -> anyhow::Result<()> {
             engine: None,
             live: None,
             live_timer: None,
+            update_timer: None,
         });
     });
     actions::init(&ui);
     lobby::wire(&ui);
+    update_ui::start_auto_check(&ui);
 
     // A bandeja precisa do loop de eventos já ativo (exigência do macOS).
     let weak = ui.as_weak();

@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Empacota o RdCast.exe privado (com trailer RDHUB001 lido de infrastructure/docker/relay.env)
+# e publica em /data/updates dentro do volume Docker do rdcast-relay para auto-update.
+#
+# Uso:
+#   ./tools/publish-desktop-update.sh <caminho-para-RdCast.exe> [versão] [notas]
+
+set -euo pipefail
+
+RAW_EXE="${1:?Uso: $0 <caminho-para-RdCast.exe> [versão] [notas]}"
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ENV_FILE="$REPO_ROOT/infrastructure/docker/relay.env"
+OUT_DIR="$REPO_ROOT/dist/windows"
+
+if [ ! -f "$RAW_EXE" ]; then
+  echo "Arquivo não encontrado: $RAW_EXE" >&2
+  exit 1
+fi
+if [ ! -f "$ENV_FILE" ]; then
+  echo "relay.env não encontrado em $ENV_FILE" >&2
+  exit 1
+fi
+
+VERSION="${2:-$(awk -F'"' '/^version =/{print $2; exit}' "$REPO_ROOT/Cargo.toml")}"
+NOTES="${3:-Atualização RdCast $VERSION}"
+HUB_KEY="$(awk -F= '/^RDCAST_HUB_KEY=/{print $2; exit}' "$ENV_FILE" | tr -d '[:space:]')"
+if [ -z "$HUB_KEY" ]; then
+  echo "RDCAST_HUB_KEY ausente em $ENV_FILE" >&2
+  exit 1
+fi
+
+mkdir -p "$OUT_DIR"
+SHORT_SHA="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo local)"
+PRIVATE_EXE="$OUT_DIR/RdCast-Privado-${VERSION}-${SHORT_SHA}.exe"
+
+python3 - "$RAW_EXE" "$PRIVATE_EXE" "$HUB_KEY" <<'PY'
+import pathlib, struct, sys
+
+src, dst, key = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3].encode('utf-8')
+data = src.read_bytes()
+if not data.startswith(b'MZ'):
+    raise SystemExit('Erro: binário não começa com cabeçalho PE (MZ)')
+# Evita duplicar trailer caso o arquivo já esteja provisionado.
+if len(data) >= 12 and data[-8:] == b'RDHUB001':
+    out = data
+else:
+    out = data + key + struct.pack('<I', len(key)) + b'RDHUB001'
+dst.write_bytes(out)
+dst.chmod(0o600)
+PY
+
+cp -f "$PRIVATE_EXE" "$OUT_DIR/RdCast-Privado.exe"
+chmod 600 "$OUT_DIR/RdCast-Privado.exe"
+
+SHA256="$(sha256sum "$PRIVATE_EXE" | awk '{print $1}')"
+SIZE="$(stat -c%s "$PRIVATE_EXE")"
+MANIFEST_TMP="$(mktemp)"
+trap 'rm -f "$MANIFEST_TMP"' EXIT
+
+python3 - "$VERSION" "$SHA256" "$SIZE" "$NOTES" "$MANIFEST_TMP" <<'PY'
+import json, pathlib, sys
+version, sha, size, notes, out = sys.argv[1:]
+pathlib.Path(out).write_text(json.dumps({
+    "version": version,
+    "sha256": sha,
+    "size": int(size),
+    "notes": notes,
+    "downloadPath": "/api/hub/desktop/download",
+}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
+
+# Copia para o volume Docker `/data/updates` (read-only container fs, volume `/data` gravável pelo uid 10001).
+docker exec -u 0 rdcast-relay sh -c 'mkdir -p /data/updates && chown 10001:10001 /data/updates'
+docker cp "$PRIVATE_EXE" rdcast-relay:/data/updates/RdCast.exe.tmp
+docker cp "$MANIFEST_TMP" rdcast-relay:/data/updates/latest.json.tmp
+docker exec -u 0 rdcast-relay sh -c 'chown 10001:10001 /data/updates/RdCast.exe.tmp /data/updates/latest.json.tmp && chmod 644 /data/updates/RdCast.exe.tmp /data/updates/latest.json.tmp && mv /data/updates/RdCast.exe.tmp /data/updates/RdCast.exe && mv /data/updates/latest.json.tmp /data/updates/latest.json'
+
+echo "Publicado auto-update no relay:"
+echo "  Versão:  $VERSION"
+echo "  Tamanho: $SIZE bytes"
+echo "  SHA-256: $SHA256"
+echo "  Privado: $PRIVATE_EXE"

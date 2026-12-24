@@ -11,8 +11,9 @@
 //! e assinado com `tools/release-sign`. URL padrão: o último release do GitHub;
 //! `VELLCAST_UPDATE_URL` permite apontar para outro servidor.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -251,6 +252,250 @@ pub fn launch(installer: &Path) -> Result<(), UpdateError> {
         .map_err(|e| UpdateError::Io(e.to_string()))
 }
 
+// ---------------------------------------------------------------------------
+// Auto-update privado servido pelo backend do RdCast na VPS (`/api/hub/desktop/*`)
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HubManifest {
+    pub version: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub download_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HubCheckOutcome {
+    UpToDate { current: String },
+    Available(HubManifest),
+}
+
+fn hub_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .timeout_global(Some(Duration::from_secs(90)))
+        .user_agent(concat!("rdcast-desktop/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
+/// Remove a cópia `.old` deixada pela troca atômica da atualização anterior.
+pub fn cleanup_old_binary() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let old = old_path_for(&exe);
+    if old.exists() {
+        let _ = std::fs::remove_file(&old);
+    }
+}
+
+fn old_path_for(exe: &Path) -> PathBuf {
+    let mut name = exe
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| "RdCast.exe".into());
+    name.push(".old");
+    exe.with_file_name(name)
+}
+
+fn staged_path_for(exe: &Path) -> PathBuf {
+    let mut name = exe
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| "RdCast.exe".into());
+    name.push(".new");
+    exe.with_file_name(name)
+}
+
+pub fn file_sha256_hex(path: &Path) -> Result<String, UpdateError> {
+    let mut f = std::fs::File::open(path).map_err(|e| UpdateError::Io(e.to_string()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| UpdateError::Io(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Compara o manifesto da VPS com a versão e o SHA-256 do executável atual.
+/// Evita downgrade acidental e garante zero loop quando o hash já coincide.
+pub fn evaluate_hub(
+    manifest: HubManifest,
+    current_ver: &str,
+    current_sha256: Option<&str>,
+) -> HubCheckOutcome {
+    if current_sha256.is_some_and(|sha| sha.eq_ignore_ascii_case(&manifest.sha256)) {
+        return HubCheckOutcome::UpToDate {
+            current: current_ver.to_owned(),
+        };
+    }
+    if is_newer(current_ver, &manifest.version) {
+        return HubCheckOutcome::UpToDate {
+            current: current_ver.to_owned(),
+        };
+    }
+    HubCheckOutcome::Available(manifest)
+}
+
+/// Consulta `GET <base>/api/hub/desktop/latest` autenticado pela chave privada do Hub.
+pub fn check_hub(base_url: &str, hub_key: &str) -> Result<HubCheckOutcome, UpdateError> {
+    let base = base_url.trim_end_matches('/');
+    let url = format!("{base}/api/hub/desktop/latest");
+    let mut resp = hub_agent()
+        .get(&url)
+        .header("Authorization", &format!("Bearer {hub_key}"))
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::StatusCode(404) => {
+                UpdateError::Network("nenhuma atualização publicada no servidor".into())
+            }
+            other => UpdateError::Network(other.to_string()),
+        })?;
+    let mut raw = Vec::new();
+    resp.body_mut()
+        .as_reader()
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| UpdateError::Network(e.to_string()))?;
+    if raw.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(UpdateError::BadManifest("manifesto grande demais".into()));
+    }
+    let manifest: HubManifest =
+        serde_json::from_slice(&raw).map_err(|e| UpdateError::BadManifest(e.to_string()))?;
+    if parse_version(&manifest.version).is_none() {
+        return Err(UpdateError::BadManifest("versão inválida".into()));
+    }
+    if manifest.sha256.len() != 64 || !manifest.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(UpdateError::BadManifest("SHA-256 inválido".into()));
+    }
+    let current_sha = std::env::current_exe()
+        .ok()
+        .and_then(|p| file_sha256_hex(&p).ok());
+    Ok(evaluate_hub(
+        manifest,
+        current_version(),
+        current_sha.as_deref(),
+    ))
+}
+
+/// Baixa o novo `.exe` em streaming para `<exe>.new`, validando SHA-256 e cabeçalho PE (`MZ`).
+pub fn download_and_stage_hub(
+    base_url: &str,
+    hub_key: &str,
+    manifest: &HubManifest,
+) -> Result<PathBuf, UpdateError> {
+    let exe = std::env::current_exe().map_err(|e| UpdateError::Io(e.to_string()))?;
+    let staged = staged_path_for(&exe);
+    let base = base_url.trim_end_matches('/');
+    let path = if manifest.download_path.starts_with('/') {
+        manifest.download_path.as_str()
+    } else {
+        "/api/hub/desktop/download"
+    };
+    let url = format!("{base}{path}");
+
+    let mut resp = hub_agent()
+        .get(&url)
+        .header("Authorization", &format!("Bearer {hub_key}"))
+        .call()
+        .map_err(|e| UpdateError::Network(e.to_string()))?;
+
+    let mut file =
+        std::fs::File::create(&staged).map_err(|e| UpdateError::Io(e.to_string()))?;
+    let mut reader = resp.body_mut().as_reader().take(MAX_INSTALLER_BYTES + 1);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    let mut magic = [0u8; 2];
+    let mut magic_len = 0usize;
+
+    let write_res: Result<(), UpdateError> = (|| {
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| UpdateError::Network(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > MAX_INSTALLER_BYTES {
+                return Err(UpdateError::Network("binário maior que o permitido".into()));
+            }
+            if magic_len < 2 {
+                let take = (2 - magic_len).min(n);
+                magic[magic_len..magic_len + take].copy_from_slice(&buf[..take]);
+                magic_len += take;
+            }
+            hasher.update(&buf[..n]);
+            file.write_all(&buf[..n])
+                .map_err(|e| UpdateError::Io(e.to_string()))?;
+        }
+        file.sync_all().map_err(|e| UpdateError::Io(e.to_string()))?;
+        Ok(())
+    })();
+
+    drop(file);
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&staged);
+        return Err(e);
+    }
+
+    let got_sha: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if !got_sha.eq_ignore_ascii_case(&manifest.sha256) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(UpdateError::HashMismatch);
+    }
+    if cfg!(windows) && (magic_len < 2 || &magic != b"MZ") {
+        let _ = std::fs::remove_file(&staged);
+        return Err(UpdateError::BadManifest(
+            "arquivo baixado não é um executável Windows válido".into(),
+        ));
+    }
+    Ok(staged)
+}
+
+/// Troca atômica do executável atual (Windows permite renomear um `.exe` em execução).
+pub fn replace_binary(current_exe: &Path, staged: &Path) -> Result<(), UpdateError> {
+    let old = old_path_for(current_exe);
+    if old.exists() {
+        let _ = std::fs::remove_file(&old);
+    }
+    std::fs::rename(current_exe, &old).map_err(|e| UpdateError::Io(e.to_string()))?;
+    if let Err(e) = std::fs::rename(staged, current_exe) {
+        // Restaura o binário anterior se a substituição falhar.
+        let _ = std::fs::rename(&old, current_exe);
+        return Err(UpdateError::Io(e.to_string()));
+    }
+    Ok(())
+}
+
+/// Substitui o executável atual pelo binário já verificado em `staged` e inicia o novo processo.
+pub fn apply_and_restart(staged: &Path, start_in_tray: bool) -> Result<(), UpdateError> {
+    let current = std::env::current_exe().map_err(|e| UpdateError::Io(e.to_string()))?;
+    replace_binary(&current, staged)?;
+    let mut cmd = std::process::Command::new(&current);
+    if start_in_tray {
+        cmd.arg("--tray");
+    }
+    cmd.spawn().map_err(|e| UpdateError::Io(e.to_string()))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +635,49 @@ mod tests {
         m.sha256 = sha256_hex(data);
         let path = store_verified(&m, data, &dir).expect("gravar");
         assert_eq!(std::fs::read(&path).expect("ler"), data);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn hub_evaluate_prevents_loops_and_downgrades() {
+        let sha = "b".repeat(64);
+        let m = HubManifest {
+            version: "0.2.0-alpha.2".into(),
+            sha256: sha.clone(),
+            size: 100,
+            notes: String::new(),
+            download_path: "/api/hub/desktop/download".into(),
+        };
+        assert!(matches!(
+            evaluate_hub(m.clone(), "0.2.0-alpha.2", Some(&sha)),
+            HubCheckOutcome::UpToDate { .. }
+        ));
+        assert!(matches!(
+            evaluate_hub(m.clone(), "0.2.0-alpha.1", Some(&"c".repeat(64))),
+            HubCheckOutcome::Available(_)
+        ));
+        assert!(matches!(
+            evaluate_hub(m.clone(), "0.2.0-alpha.2", Some(&"c".repeat(64))),
+            HubCheckOutcome::Available(_)
+        ));
+        assert!(matches!(
+            evaluate_hub(m, "0.2.0-alpha.3", Some(&"c".repeat(64))),
+            HubCheckOutcome::UpToDate { .. }
+        ));
+    }
+
+    #[test]
+    fn replace_binary_swaps_atomically() {
+        let dir = std::env::temp_dir().join(format!("rdcast-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let cur = dir.join("RdCast.exe");
+        let staged = dir.join("RdCast.exe.new");
+        std::fs::write(&cur, b"old-bin").expect("old");
+        std::fs::write(&staged, b"new-bin").expect("new");
+        replace_binary(&cur, &staged).expect("swap");
+        assert_eq!(std::fs::read(&cur).expect("cur"), b"new-bin");
+        assert_eq!(std::fs::read(old_path_for(&cur)).expect("old"), b"old-bin");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

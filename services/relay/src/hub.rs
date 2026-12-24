@@ -17,10 +17,14 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{ConnectInfo, Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncReadExt;
 use vellcast_protocol::messages::{ErrorCode, Participant};
 
 use crate::api::{ApiError, guest_name};
@@ -115,6 +119,8 @@ pub fn router(relay: Arc<Relay>) -> Router {
             "/api/hub/rooms/{id}/streams/{stream_id}/watch",
             post(watch_stream),
         )
+        .route("/api/hub/desktop/latest", get(desktop_latest))
+        .route("/api/hub/desktop/download", get(desktop_download))
         .with_state(relay)
 }
 
@@ -545,4 +551,141 @@ async fn watch_stream(
         stream_id,
         viewer_token,
     }))
+}
+
+/// Manifesto servido em `GET /api/hub/desktop/latest` para auto-update do `.exe`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopReleaseManifest {
+    pub version: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default = "default_download_path")]
+    pub download_path: String,
+}
+
+fn default_download_path() -> String {
+    "/api/hub/desktop/download".to_owned()
+}
+
+const DESKTOP_MANIFEST_FILE: &str = "latest.json";
+const DESKTOP_BINARY_FILE: &str = "RdCast.exe";
+
+fn updates_dir(relay: &Relay) -> Result<&std::path::Path, ApiError> {
+    relay.config.updates_dir.as_deref().ok_or(ApiError(
+        StatusCode::NOT_FOUND,
+        ErrorCode::RoomNotFound,
+        "atualizações do desktop não configuradas",
+    ))
+}
+
+async fn desktop_latest(
+    State(relay): State<Arc<Relay>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    rate_limit(&relay, peer, &headers)?;
+    authorize_hub(&relay, &headers)?;
+    let dir = updates_dir(&relay)?;
+    let manifest_bytes = tokio::fs::read(dir.join(DESKTOP_MANIFEST_FILE))
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                ErrorCode::RoomNotFound,
+                "nenhuma atualização publicada",
+            )
+        })?;
+    let mut manifest: DesktopReleaseManifest =
+        serde_json::from_slice(&manifest_bytes).map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "manifesto de atualização inválido no servidor",
+            )
+        })?;
+    if manifest.version.trim().is_empty()
+        || manifest.sha256.len() != 64
+        || !manifest.sha256.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        return Err(ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal,
+            "manifesto de atualização malformado",
+        ));
+    }
+    let meta = tokio::fs::metadata(dir.join(DESKTOP_BINARY_FILE))
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                ErrorCode::RoomNotFound,
+                "binário da atualização ausente",
+            )
+        })?;
+    manifest.size = meta.len();
+    manifest.download_path = default_download_path();
+    let mut resp = Json(manifest).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+async fn desktop_download(
+    State(relay): State<Arc<Relay>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    rate_limit(&relay, peer, &headers)?;
+    authorize_hub(&relay, &headers)?;
+    let dir = updates_dir(&relay)?;
+    let file = tokio::fs::File::open(dir.join(DESKTOP_BINARY_FILE))
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                ErrorCode::RoomNotFound,
+                "binário da atualização não encontrado",
+            )
+        })?;
+    let len = file
+        .metadata()
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::Internal,
+                "falha ao ler metadados da atualização",
+            )
+        })?
+        .len();
+    let stream = futures_util::stream::try_unfold(file, |mut f| async move {
+        let mut buf = vec![0u8; 64 * 1024];
+        match f.read(&mut buf).await {
+            Ok(0) => Ok(None),
+            Ok(n) => {
+                buf.truncate(n);
+                Ok(Some((Bytes::from(buf), f)))
+            }
+            Err(e) => Err(e),
+        }
+    });
+    let mut resp = Response::new(Body::from_stream(stream));
+    let h = resp.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"RdCast.exe\""),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(v) = HeaderValue::from_str(&len.to_string()) {
+        h.insert(header::CONTENT_LENGTH, v);
+    }
+    Ok(resp)
 }
