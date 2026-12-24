@@ -28,7 +28,7 @@ pub fn is_portable() -> bool {
 }
 
 fn project_dirs() -> Option<directories::ProjectDirs> {
-    directories::ProjectDirs::from("com", "Next Estudios", "Vellcast")
+    directories::ProjectDirs::from("com", "Next Estudios", "RdCast")
 }
 
 /// Configurações (`settings.json`, segredo do relay local).

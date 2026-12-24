@@ -146,6 +146,51 @@ fn join_error_message(e: &ApiError) -> String {
 }
 
 fn join_from_link(ui: &AppWindow, input: &str) {
+    if let Some((origin, fragment)) = input.trim().split_once('#')
+        && let Some(key) = fragment.split('&').find_map(|v| v.strip_prefix("chave="))
+    {
+        let Ok(base) = relay_api::normalize_base(origin) else {
+            set_home_message(ui, &t("Link inválido.", "Invalid link."), true);
+            return;
+        };
+        if !base.starts_with("https://") || key.len() < 16 || !relay_api::is_safe_id(key) {
+            set_home_message(ui, &t("Link privado inválido.", "Invalid private link."), true);
+            return;
+        }
+        let key = key.to_owned();
+        let endpoint = base.clone();
+        let access = key.clone();
+        ui.set_joining(true);
+        background(ui, move || relay_api::hub_rooms(&endpoint, &access), move |ui, result| {
+            ui.set_joining(false);
+            match result {
+                Ok(rooms) => {
+                    with_state(|st| {
+                        st.rooms.rooms.retain(|r| r.relay != base || !r.id.starts_with("hub."));
+                        for room in rooms.into_iter().rev() {
+                            st.rooms.add(SavedRoom {
+                                id: room.id,
+                                name: room.name,
+                                relay: base.clone(),
+                                viewer_token: key.clone(),
+                                joined: true,
+                                created_at: actions::now_unix(),
+                                expires_at: u64::MAX,
+                                ..SavedRoom::default()
+                            });
+                        }
+                    });
+                    actions::save_rooms();
+                    actions::refresh_rooms_ui(ui);
+                    ui.set_join_link(SharedString::new());
+                    set_home_message(ui, "", false);
+                    open_room(ui, 0);
+                }
+                Err(e) => set_home_message(ui, &join_error_message(&e), true),
+            }
+        });
+        return;
+    }
     let link = match relay_api::parse_invite_link(input) {
         Ok(link) => link,
         Err(e) => {
@@ -423,6 +468,11 @@ fn share_screen(ui: &AppWindow, index: i32) {
 /// Assistir pelo player web no navegador (o app não tem player próprio).
 fn watch_room(ui: &AppWindow, index: i32) {
     let Some(room) = room_at(index) else { return };
+    if room.joined && room.id.starts_with("hub.") {
+        let link = format!("{}/#chave={}", room.relay, room.viewer_token);
+        open_watch_link(ui, &room.relay, &link);
+        return;
+    }
     if room.joined {
         // Token do participante no fragmento: não gasta outro uso do convite.
         match relay_api::watch_link_with_token(&room.relay, &room.id, &room.viewer_token) {

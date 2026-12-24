@@ -31,8 +31,8 @@ msgstr "Sobre"
 msgid "Minimize to tray"
 msgstr "Minimizar para a bandeja"
 
-msgid "Quit Vellcast"
-msgstr "Sair do Vellcast"
+msgid "Quit RdCast"
+msgstr "Sair do RdCast"
 
 msgid "ROOMS"
 msgstr "SALAS"
@@ -67,8 +67,8 @@ msgstr "OK"
 msgid "A: press key · X: backspace · Y: space · Start: confirm · B: cancel"
 msgstr "A: tecla · X: apagar · Y: espaço · Start: confirmar · B: cancelar"
 
-msgid "Welcome to Vellcast"
-msgstr "Boas-vindas ao Vellcast"
+msgid "Welcome to RdCast"
+msgstr "Boas-vindas ao RdCast"
 
 msgid "Welcome, {}"
 msgstr "Olá, {}"
@@ -136,8 +136,8 @@ msgstr "Etapa 3"
 msgid "Rooms arrive with the media relay"
 msgstr "As salas chegam com o relay de mídia"
 
-msgid "Creating, joining and inviting to private rooms depends on the Vellcast relay, which can also be self-hosted without a subscription."
-msgstr "Criar, entrar e convidar para salas privadas depende do relay do Vellcast, que também pode ser hospedado por você, sem assinatura."
+msgid "Creating, joining and inviting to private rooms depends on the RdCast relay, which can also be self-hosted without a subscription."
+msgstr "Criar, entrar e convidar para salas privadas depende do relay do RdCast, que também pode ser hospedado por você, sem assinatura."
 
 msgid "No active stream"
 msgstr "Nenhuma transmissão ativa"
@@ -178,8 +178,8 @@ msgstr "Janela"
 msgid "Close to tray"
 msgstr "Fechar para a bandeja"
 
-msgid "Closing the window keeps Vellcast running in the notification area."
-msgstr "Fechar a janela mantém o Vellcast rodando na área de notificação."
+msgid "Closing the window keeps RdCast running in the notification area."
+msgstr "Fechar a janela mantém o RdCast rodando na área de notificação."
 
 msgid "Tray icon unavailable on this system."
 msgstr "Ícone da bandeja indisponível neste sistema."
@@ -193,8 +193,8 @@ msgstr "Atalhos globais"
 msgid "Background shortcuts"
 msgstr "Atalhos em segundo plano"
 
-msgid "Not available yet and off by default. While a game has focus, Vellcast never reads your controller."
-msgstr "Ainda não disponível e desligado por padrão. Enquanto um jogo estiver em foco, o Vellcast nunca lê o seu controle."
+msgid "Not available yet and off by default. While a game has focus, RdCast never reads your controller."
+msgstr "Ainda não disponível e desligado por padrão. Enquanto um jogo estiver em foco, o RdCast nunca lê o seu controle."
 
 msgid "Stage 5"
 msgstr "Etapa 5"
@@ -253,14 +253,14 @@ msgstr "Hospedagem gerenciada"
 msgid "Actual quality depends on your hardware, connection and the viewer's device."
 msgstr "A qualidade real depende do seu hardware, da conexão e do dispositivo de quem assiste."
 
-msgid "Vellcast {} · Next Estúdios · nextestudios.com"
-msgstr "Vellcast {} · Next Estúdios · nextestudios.com"
+msgid "RdCast {} · Next Estúdios · nextestudios.com"
+msgstr "RdCast {} · Next Estúdios · nextestudios.com"
 
 msgid "Privacy"
 msgstr "Privacidade"
 
-msgid "Vellcast only captures what you explicitly choose, never records by default and does not analyze what you stream."
-msgstr "O Vellcast só captura o que você escolhe explicitamente, nunca grava por padrão e não analisa o que você transmite."
+msgid "RdCast only captures what you explicitly choose, never records by default and does not analyze what you stream."
+msgstr "O RdCast só captura o que você escolhe explicitamente, nunca grava por padrão e não analisa o que você transmite."
 
 msgid "Made with Slint"
 msgstr "Feito com Slint"
@@ -268,8 +268,8 @@ msgstr "Feito com Slint"
 msgid "Open source and third-party licenses"
 msgstr "Código aberto e licenças de terceiros"
 
-msgid "Vellcast is free software under the GNU AGPL-3.0-only license. © 2026 Next Estúdios. Source code: github.com/nextestudios/Vellcast"
-msgstr "O Vellcast é software livre sob a licença GNU AGPL-3.0-only. © 2026 Next Estúdios. Código-fonte: github.com/nextestudios/Vellcast"
+msgid "RdCast is free software under the GNU AGPL-3.0-only license. © 2026 Next Estúdios. Source code: github.com/lippdev/rdcast"
+msgstr "O RdCast é software livre sob a licença GNU AGPL-3.0-only. © 2026 Next Estúdios. Código-fonte: github.com/lippdev/rdcast"
 
 msgid "{n} controller connected"
 msgid_plural "{n} controllers connected"
@@ -300,8 +300,8 @@ msgstr "Abrir Ao vivo"
 msgid "How to stream"
 msgstr "Como transmitir"
 
-msgid "1. Start the Vellcast server (vellcast-relay) on this PC, on your network or on a VPS"
-msgstr "1. Inicie o servidor do Vellcast (vellcast-relay) neste PC, na sua rede ou em uma VPS"
+msgid "1. Start the RdCast server (vellcast-relay) on this PC, on your network or on a VPS"
+msgstr "1. Inicie o servidor do RdCast (vellcast-relay) neste PC, na sua rede ou em uma VPS"
 
 msgid "2. Create a private room in Rooms"
 msgstr "2. Crie uma sala privada em Salas"
@@ -480,8 +480,8 @@ msgstr "Para mudar a qualidade, pare e inicie de novo com as novas configuraçõ
 msgid "Server"
 msgstr "Servidor"
 
-msgid "Address of the vellcast-relay that receives your stream. The default is the Vellcast test server. To use a server on this PC, enter http://127.0.0.1:8788 (the app starts it automatically)."
-msgstr "Endereço do vellcast-relay que recebe sua transmissão. O padrão é o servidor de testes do Vellcast. Para usar um servidor neste PC, coloque http://127.0.0.1:8788 (o app o inicia sozinho)."
+msgid "Address of the vellcast-relay that receives your stream. The default is the RdCast test server. To use a server on this PC, enter http://127.0.0.1:8788 (the app starts it automatically)."
+msgstr "Endereço do vellcast-relay que recebe sua transmissão. O padrão é o servidor de testes do RdCast. Para usar um servidor neste PC, coloque http://127.0.0.1:8788 (o app o inicia sozinho)."
 
 msgid "Room creation key (only if the server requires one)"
 msgstr "Chave de criação de salas (só se o servidor exigir)"
@@ -534,8 +534,8 @@ msgstr "Parear com o Discord"
 msgid "Discord pairing code"
 msgstr "Código de pareamento do Discord"
 
-msgid "Open the Vellcast Activity in a Discord voice channel and enter this code. It works once and expires in 5 minutes."
-msgstr "Abra a Activity do Vellcast em um canal de voz do Discord e digite este código. Ele vale uma vez e expira em 5 minutos."
+msgid "Open the RdCast Activity in a Discord voice channel and enter this code. It works once and expires in 5 minutes."
+msgstr "Abra a Activity do RdCast em um canal de voz do Discord e digite este código. Ele vale uma vez e expira em 5 minutos."
 
 # Entrada em salas e compartilhamento por participantes (issue #4)
 msgid "Play together"
@@ -724,3 +724,21 @@ msgstr "Nenhum microfone encontrado. Conecte um e toque em Atualizar dispositivo
 
 msgid "Refresh devices"
 msgstr "Atualizar dispositivos"
+
+msgid "Start RdCast with Windows"
+msgstr "Iniciar o RdCast com o Windows"
+
+msgid "Open in the notification area when you sign in."
+msgstr "Abrir na bandeja ao entrar no Windows."
+
+msgid "Windows could not update startup."
+msgstr "O Windows não conseguiu alterar a inicialização."
+
+msgid "Private rooms"
+msgstr "Salas privadas"
+
+msgid "Paste your private RdCast link"
+msgstr "Cole o link privado do RdCast"
+
+msgid "Share screen"
+msgstr "Transmitir tela"

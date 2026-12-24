@@ -38,8 +38,13 @@ export component HomePage inherits VerticalLayout {
     spacing: Theme.sp-4;
 
     PageTitle {
-        title: root.display-name == "" ? @tr("Welcome to Vellcast") : @tr("Welcome, {}", root.display-name);
-        subtitle: @tr("Lightweight screen sharing for games, made to be used with a controller.");
+        title: root.display-name == "" ? "RdCast" : @tr("Welcome, {}", root.display-name);
+    }
+    if !root.live && root.room-count > 0: HorizontalLayout {
+        alignment: start;
+        spacing: Theme.sp-3;
+        VButton { text: @tr("Share screen"); primary: true; clicked => { root.navigate(1); } }
+        VButton { text: @tr("My rooms"); clicked => { root.navigate(2); } }
     }
 
     if root.live: Card {
@@ -53,27 +58,10 @@ export component HomePage inherits VerticalLayout {
     }
 
     Card {
-        title: @tr("Play together");
-        Text {
-            text: @tr("Create a private room or join someone else's room with the invite link they sent you. Anyone in the room can share their screen, one at a time.");
-            color: Theme.text-secondary;
-            font-size: Theme.fs-body;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            alignment: start;
-            spacing: Theme.sp-2;
-            VButton {
-                text: root.rooms-busy ? @tr("Please wait…") : @tr("Create room");
-                primary: true;
-                enabled: !root.rooms-busy;
-                clicked => { root.create-room(); }
-            }
-            if root.room-count > 0: VButton { text: @tr("My rooms"); clicked => { root.navigate(2); } }
-        }
+        title: @tr("Private rooms");
         VTextField {
             label: @tr("Join with a link");
-            placeholder: @tr("Paste the invite link (…/watch#room=…&invite=…)");
+            placeholder: @tr("Paste your private RdCast link");
             text: root.join-link;
             refocus-token: root.refocus-token;
             request-virtual-keyboard(t) => { root.request-virtual-keyboard(t); }
@@ -97,37 +85,10 @@ export component HomePage inherits VerticalLayout {
         StatusLine { text: root.message; error: root.message-error; }
     }
 
-    Card {
-        title: @tr("How to stream");
-        BulletList {
-            items: [
-                @tr("1. Start the Vellcast server (vellcast-relay) on this PC, on your network or on a VPS"),
-                @tr("2. Create a private room in Rooms"),
-                @tr("3. Choose a game, window or monitor in Stream and start"),
-                @tr("4. Send the invite link: viewers watch in the browser, no install needed"),
-            ];
-        }
-        HorizontalLayout {
-            alignment: start;
-            spacing: Theme.sp-2;
-            VButton {
-                text: root.room-count == 0 ? @tr("Create a room") : @tr("Go to Stream");
-                primary: true;
-                clicked => { root.navigate(root.room-count == 0 ? 2 : 1); }
-            }
-            VButton { text: @tr("Settings"); clicked => { root.navigate(4); } }
-        }
-    }
-
-    Card {
-        title: @tr("Controller");
-        if root.gamepads.length == 0: Text {
-            text: @tr("No controller connected. Mouse and keyboard keep working normally.");
-            color: Theme.text-secondary;
-            font-size: Theme.fs-body;
-            wrap: word-wrap;
-        }
-        BulletList { items: root.gamepads; }
+    HorizontalLayout {
+        alignment: start;
+        spacing: Theme.sp-2;
+        VButton { text: @tr("Settings"); clicked => { root.navigate(4); } }
     }
 }
 
@@ -455,7 +416,7 @@ export component RoomsPage inherits VerticalLayout {
     if root.pairing-code != "": Card {
         title: @tr("Discord pairing code");
         Text {
-            text: @tr("Open the Vellcast Activity in a Discord voice channel and enter this code. It works once and expires in 5 minutes.");
+            text: @tr("Open the RdCast Activity in a Discord voice channel and enter this code. It works once and expires in 5 minutes.");
             color: Theme.text-secondary;
             font-size: Theme.fs-caption;
             wrap: word-wrap;
@@ -620,6 +581,11 @@ export component SettingsPage inherits VerticalLayout {
     in-out property <float> deadzone;
     in-out property <float> repeat-delay;
     in-out property <float> repeat-interval;
+    in property <bool> windows-available;
+    in-out property <bool> login-enabled;
+    in property <bool> login-error;
+    in property <bool> login-busy;
+    callback change-login(bool);
     in-out property <bool> start-minimized;
     in-out property <bool> close-to-tray;
     in property <bool> background-shortcuts;
@@ -661,7 +627,7 @@ export component SettingsPage inherits VerticalLayout {
     Card {
         title: @tr("Server");
         Text {
-            text: @tr("Address of the vellcast-relay that receives your stream. The default is the Vellcast test server. To use a server on this PC, enter http://127.0.0.1:8788 (the app starts it automatically).");
+            text: @tr("Address of the vellcast-relay that receives your stream. The default is the RdCast test server. To use a server on this PC, enter http://127.0.0.1:8788 (the app starts it automatically).");
             color: Theme.text-secondary;
             font-size: Theme.fs-caption;
             wrap: word-wrap;
@@ -748,9 +714,17 @@ export component SettingsPage inherits VerticalLayout {
 
     Card {
         title: @tr("Window");
+        if root.windows-available: VToggle {
+            label: @tr("Start RdCast with Windows");
+            description: @tr("Open in the notification area when you sign in.");
+            enabled: !root.login-busy;
+            checked <=> root.login-enabled;
+            toggled(value) => { root.change-login(value); }
+        }
+        if root.login-error: StatusLine { text: @tr("Windows could not update startup."); error: true; }
         VToggle {
             label: @tr("Close to tray");
-            description: root.tray-available ? @tr("Closing the window keeps Vellcast running in the notification area.") : @tr("Tray icon unavailable on this system.");
+            description: root.tray-available ? @tr("Closing the window keeps RdCast running in the notification area.") : @tr("Tray icon unavailable on this system.");
             enabled: root.tray-available;
             checked <=> root.close-to-tray;
             toggled => { root.changed-setting(); }
@@ -767,7 +741,7 @@ export component SettingsPage inherits VerticalLayout {
         title: @tr("Global shortcuts");
         VToggle {
             label: @tr("Background shortcuts");
-            description: @tr("Not available yet and off by default. While a game has focus, Vellcast never reads your controller.");
+            description: @tr("Not available yet and off by default. While a game has focus, RdCast never reads your controller.");
             enabled: false;
             checked: root.background-shortcuts;
         }
@@ -853,7 +827,7 @@ export component AboutPage inherits VerticalLayout {
     callback install-update;
     spacing: Theme.sp-4;
 
-    PageTitle { title: @tr("About"); subtitle: @tr("Vellcast {} · Next Estúdios · nextestudios.com", root.version); }
+    PageTitle { title: @tr("About"); subtitle: @tr("RdCast {} · Next Estúdios · nextestudios.com", root.version); }
 
     Card {
         title: @tr("Updates");
@@ -884,7 +858,7 @@ export component AboutPage inherits VerticalLayout {
     Card {
         title: @tr("Privacy");
         Text {
-            text: @tr("Vellcast only captures what you explicitly choose, never records by default and does not analyze what you stream.");
+            text: @tr("RdCast only captures what you explicitly choose, never records by default and does not analyze what you stream.");
             color: Theme.text-secondary;
             font-size: Theme.fs-body;
             wrap: word-wrap;
@@ -902,7 +876,7 @@ export component AboutPage inherits VerticalLayout {
     Card {
         title: @tr("Open source and third-party licenses");
         Text {
-            text: @tr("Vellcast is free software under the GNU AGPL-3.0-only license. © 2026 Next Estúdios. Source code: github.com/nextestudios/Vellcast");
+            text: @tr("RdCast is free software under the GNU AGPL-3.0-only license. © 2026 Next Estúdios. Source code: github.com/lippdev/rdcast");
             color: Theme.text-secondary;
             font-size: Theme.fs-body;
             wrap: word-wrap;

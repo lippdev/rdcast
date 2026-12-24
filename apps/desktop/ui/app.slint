@@ -91,8 +91,8 @@ component MenuEntry inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "Vellcast";
-    icon: @image-url("icons/cast.svg");
+    title: "RdCast";
+    icon: @image-url("../../discord-activity/public/favicon.png");
     min-width: 960px;
     min-height: 600px;
     preferred-width: 1180px;
@@ -121,6 +121,11 @@ export component AppWindow inherits Window {
     in-out property <float> deadzone;
     in-out property <float> repeat-delay;
     in-out property <float> repeat-interval;
+    in property <bool> windows-available;
+    in-out property <bool> login-enabled;
+    in property <bool> login-error;
+    in property <bool> login-busy;
+    callback change-login(bool);
     in-out property <bool> start-minimized;
     in-out property <bool> close-to-tray;
     in property <bool> background-shortcuts;
@@ -237,9 +242,13 @@ export component AppWindow inherits Window {
     ];
     out property <int> page-count: self.nav-items.length;
 
-    property <[string]> menu-items: [@tr("Home"), @tr("Settings"), @tr("Minimize to tray"), @tr("Quit Vellcast")];
+    property <[string]> menu-items: [@tr("Home"), @tr("Settings"), @tr("Minimize to tray"), @tr("Quit RdCast")];
 
-    changed current-page => { root.scroll-y = 0; }
+    callback prepare-sources;
+    changed current-page => {
+        root.scroll-y = 0;
+        if (root.current-page == 1 && !root.live) { root.prepare-sources(); }
+    }
 
     public function open-menu() {
         root.menu-index = 0;
@@ -338,15 +347,10 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 padding: Theme.sp-2;
                 spacing: Theme.sp-1;
-                Rectangle {
-                    height: 48px;
-                    Rectangle {
-                        width: 28px;
-                        height: 28px;
-                        border-radius: 8px;
-                        background: Theme.accent;
-                        Text { text: "V"; color: Theme.on-accent; font-size: 18px; font-weight: 800; }
-                    }
+                Image {
+                    source: @image-url("../../discord-activity/public/rdcast-logo.png");
+                    height: 54px;
+                    image-fit: contain;
                 }
                 for item[i] in root.nav-items: NavItem {
                     icon: item.icon;
@@ -509,6 +513,11 @@ export component AppWindow inherits Window {
                             deadzone <=> root.deadzone;
                             repeat-delay <=> root.repeat-delay;
                             repeat-interval <=> root.repeat-interval;
+                            windows-available: root.windows-available;
+                            login-enabled <=> root.login-enabled;
+                            login-error: root.login-error;
+                            login-busy: root.login-busy;
+                            change-login(value) => { root.change-login(value); }
                             start-minimized <=> root.start-minimized;
                             close-to-tray <=> root.close-to-tray;
                             background-shortcuts: root.background-shortcuts;

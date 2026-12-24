@@ -1,0 +1,38 @@
+name: RdCast Windows
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: cargo build --release --locked -p vellcast-desktop
+      - name: Verify startup and measure idle process
+        shell: pwsh
+        run: |
+          Copy-Item target/release/vellcast-desktop.exe RdCast.exe
+          $app = Start-Process .\RdCast.exe -PassThru
+          try {
+            Start-Sleep 8
+            $app.Refresh()
+            if ($app.HasExited -or !$app.MainWindowHandle -or !$app.Responding) { throw 'Window unavailable' }
+            $cpu = $app.TotalProcessorTime.TotalSeconds
+            Start-Sleep 10
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding) { throw 'Window stopped responding' }
+            "Idle RAM MiB: $([math]::Round($app.WorkingSet64/1MB,1))"
+            "Idle CPU % of one core: $([math]::Round(($app.TotalProcessorTime.TotalSeconds-$cpu)*10,2))"
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RdCast-Windows-x64
+          path: RdCast.exe
+          if-no-files-found: error

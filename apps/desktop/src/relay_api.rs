@@ -117,6 +117,7 @@ pub struct RoomView {
     pub state: String,
     pub viewers: usize,
     pub max_viewers: usize,
+    #[serde(default = "permanent_room")]
     pub expires_at: u64,
     /// Nome de quem compartilha agora (relays antigos não enviam).
     #[serde(default)]
@@ -361,7 +362,40 @@ pub fn publisher_token(base: &str, room_id: &str, owner_token: &str) -> Result<S
     .map(|t| t.publisher_token)
 }
 
+fn permanent_room() -> u64 {
+    u64::MAX
+}
+
+#[derive(Deserialize)]
+struct Hub {
+    rooms: Vec<RoomView>,
+}
+
+pub fn hub_rooms(base: &str, key: &str) -> Result<Vec<RoomView>, ApiError> {
+    let base = normalize_base(base)?;
+    let hub: Hub = finish(
+        agent()
+            .get(format!("{base}/api/hub/rooms"))
+            .header("Authorization", format!("Bearer {key}"))
+            .call(),
+    )?;
+    if hub.rooms.is_empty() || hub.rooms.iter().any(|r| !is_hub_room(&r.id)) {
+        return Err(ApiError::BadResponse);
+    }
+    Ok(hub.rooms)
+}
+
+fn is_hub_room(id: &str) -> bool {
+    id.strip_prefix("hub.").is_some_and(is_safe_id)
+}
+
 pub fn get_room(base: &str, room_id: &str, owner_token: &str) -> Result<RoomView, ApiError> {
+    if is_hub_room(room_id) {
+        return hub_rooms(base, owner_token)?
+            .into_iter()
+            .find(|r| r.id == room_id)
+            .ok_or(ApiError::RoomGone);
+    }
     crate::local_relay::ensure(base);
     let base = normalize_base(base)?;
     let room = checked_room(room_id)?;
@@ -616,10 +650,14 @@ pub fn share_token(
 ) -> Result<String, ApiError> {
     crate::local_relay::ensure(base);
     let base = normalize_base(base)?;
-    let room = checked_room(room_id)?;
+    let path = if is_hub_room(room_id) {
+        format!("api/hub/rooms/{room_id}/share")
+    } else {
+        format!("api/rooms/{}/share", checked_room(room_id)?)
+    };
     let name = name.trim();
     let result = agent()
-        .post(format!("{base}/api/rooms/{room}/share"))
+        .post(format!("{base}/{path}"))
         .header("Authorization", format!("Bearer {access_token}"))
         .send_json(ShareBody {
             name: (!name.is_empty()).then_some(name),

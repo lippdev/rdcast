@@ -24,47 +24,24 @@ pub enum TrayCommand {
 
 fn labels(lang: Language) -> (&'static str, &'static str, &'static str) {
     match lang {
-        Language::PtBr => ("Mostrar Vellcast", "Parar transmissão", "Sair"),
-        Language::En => ("Show Vellcast", "Stop streaming", "Quit"),
+        Language::PtBr => ("Mostrar RdCast", "Parar transmissão", "Sair"),
+        Language::En => ("Show RdCast", "Stop streaming", "Quit"),
     }
 }
 
 /// Dica do ícone: deixa claro quando a tela está sendo compartilhada (M-024).
 fn tooltip(live: bool, lang: Language) -> &'static str {
     match (live, lang) {
-        (false, _) => "Vellcast",
-        (true, Language::PtBr) => "Vellcast — AO VIVO (compartilhando a tela)",
-        (true, Language::En) => "Vellcast — LIVE (sharing your screen)",
+        (false, _) => "RdCast",
+        (true, Language::PtBr) => "RdCast — AO VIVO (compartilhando a tela)",
+        (true, Language::En) => "RdCast — LIVE (sharing your screen)",
     }
 }
 
-/// Ícone 32×32 gerado em código (quadrado arredondado na cor de destaque),
-/// para não depender de decodificador de imagem.
+/// Reutiliza a marca da web sem manter um decodificador de imagens na bandeja.
 fn icon() -> Result<Icon, tray_icon::BadIcon> {
-    const S: u32 = 32;
-    const R: f32 = 7.0;
-    let mut rgba = Vec::with_capacity((S * S * 4) as usize);
-    for y in 0..S {
-        for x in 0..S {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let cx = fx.clamp(R, S as f32 - R);
-            let cy = fy.clamp(R, S as f32 - R);
-            let inside = (fx - cx).powi(2) + (fy - cy).powi(2) <= R * R;
-            // "V" simples em #0E1014 sobre o teal #2EC4B6.
-            let v = {
-                let t = (fy - 9.0) / 14.0;
-                (0.0..=1.0).contains(&t)
-                    && ((fx - (9.0 + 7.0 * t)).abs() < 2.0 || (fx - (23.0 - 7.0 * t)).abs() < 2.0)
-            };
-            let px = match (inside, v) {
-                (false, _) => [0, 0, 0, 0],
-                (true, true) => [0x0E, 0x10, 0x14, 0xFF],
-                (true, false) => [0x2E, 0xC4, 0xB6, 0xFF],
-            };
-            rgba.extend_from_slice(&px);
-        }
-    }
-    Icon::from_rgba(rgba, S, S)
+    let rgba = include_bytes!("../ui/icons/rdcast.rgba");
+    Icon::from_rgba(rgba.to_vec(), 32, 32)
 }
 
 impl Tray {
@@ -83,7 +60,7 @@ impl Tray {
         menu.append(&quit)?;
 
         let icon = TrayIconBuilder::new()
-            .with_tooltip("Vellcast")
+            .with_tooltip("RdCast")
             .with_icon(icon()?)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)

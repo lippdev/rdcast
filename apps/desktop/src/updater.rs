@@ -26,7 +26,7 @@ pub const UPDATE_PUBLIC_KEY: &str = "V3koZ2VF+7DFB9NJAQaOPblSkSn9EOzLHySucAhQhxA
 
 /// Manifesto padrão: ativo do último release do GitHub.
 pub const DEFAULT_MANIFEST_URL: &str =
-    "https://github.com/nextestudios/Vellcast/releases/latest/download/vellcast-update.json";
+    "https://github.com/lippdev/rdcast/releases/latest/download/vellcast-update.json";
 
 /// Limites de tamanho para não baixar conteúdo inesperado sem fim.
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;

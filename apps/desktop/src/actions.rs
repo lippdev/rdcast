@@ -77,9 +77,6 @@ pub fn init(ui: &AppWindow) {
     });
     match engine {
         Ok(engine) => {
-            engine.send(Command::ListEncoders);
-            engine.send(Command::ListSources);
-            ui.set_sources_loading(true);
             with_state(|st| st.engine = Some(engine));
         }
         Err(e) => tracing::error!(%e, "motor de transmissão indisponível"),
@@ -248,7 +245,7 @@ fn update_quality_summary(ui: &AppWindow) {
 }
 
 fn set_encoder_options(ui: &AppWindow, encoders: &[EncoderInfo]) {
-    let auto = t("Automático", "Automatic");
+    let auto = t("Automático · priorizar GPU", "Automatic · prefer GPU");
     let mut options = vec![auto];
     for e in encoders {
         let kind = if e.hardware {
@@ -270,11 +267,14 @@ fn set_encoder_options(ui: &AppWindow, encoders: &[EncoderInfo]) {
 // ---------------------------------------------------------------------------
 // Fontes de captura
 
-fn refresh_sources(ui: &AppWindow) {
+pub(crate) fn refresh_sources(ui: &AppWindow) {
     ui.set_sources_loading(true);
     ui.set_sources_message(SharedString::new());
     with_state(|st| {
         if let Some(e) = &st.engine {
+            if st.encoders.is_empty() {
+                e.send(Command::ListEncoders);
+            }
             e.send(Command::ListSources);
         }
     });
@@ -750,7 +750,9 @@ pub fn refresh_rooms_ui(ui: &AppWindow) {
         .iter()
         .map(|r| {
             let hours = r.expires_at.saturating_sub(now) / 3600;
-            let mut detail = if en() {
+            let mut detail = if r.id.starts_with("hub.") {
+                r.relay.clone()
+            } else if en() {
                 format!("{} · expires in {hours} h", r.relay)
             } else {
                 format!("{} · expira em {hours} h", r.relay)

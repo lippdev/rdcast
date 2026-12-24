@@ -1,4 +1,4 @@
-//! Vellcast desktop: interface, navegação por controle, bandeja, salas e transmissão.
+//! RdCast desktop: interface, navegação por controle, bandeja, salas e transmissão.
 //!
 //! Modelo de threads: a interface roda na thread principal (loop do Slint).
 //! A entrada de gamepad roda em `vellcast-gamepad`, o motor de transmissão em
@@ -20,6 +20,7 @@ mod relay_api;
 mod repaint;
 mod rooms;
 mod settings;
+mod startup;
 mod tray;
 mod update_ui;
 mod updater;
@@ -117,7 +118,7 @@ fn main() -> anyhow::Result<()> {
             .init(),
         None => tracing_subscriber::fmt().with_env_filter(filter()).init(),
     }
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Vellcast iniciado");
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "RdCast iniciado");
 
     let settings_path = settings::default_path();
     let settings = match &settings_path {
@@ -152,11 +153,17 @@ fn main() -> anyhow::Result<()> {
     text_ops.on_to_upper(|s| s.to_uppercase().into());
 
     wire_callbacks(&ui);
+    let weak = ui.as_weak();
+    ui.on_prepare_sources(move || {
+        if let Some(ui) = weak.upgrade() {
+            actions::refresh_sources(&ui);
+        }
+    });
 
     let controller = start_controller(&ui, &settings);
     track_window_focus(&ui);
 
-    let start_hidden = settings.start_minimized;
+    let start_hidden = settings.start_minimized || std::env::args_os().any(|arg| arg == "--tray");
     STATE.with(|s| {
         *s.borrow_mut() = Some(UiState {
             settings,
@@ -305,6 +312,20 @@ pub(crate) fn navigate_to(ui: &AppWindow, page: i32) {
 }
 
 fn wire_callbacks(ui: &AppWindow) {
+    ui.set_windows_available(cfg!(windows));
+    ui.set_login_enabled(startup::enabled());
+    let weak = ui.as_weak();
+    ui.on_change_login(move |enabled| {
+        if let Some(ui) = weak.upgrade() {
+            ui.set_login_busy(true);
+            actions::background(&ui, move || startup::set(enabled), move |ui, result| {
+                ui.set_login_busy(false);
+                ui.set_login_error(result.is_err());
+                ui.set_login_enabled(if result.is_ok() { enabled } else { !enabled });
+            });
+        }
+    });
+
     let weak = ui.as_weak();
     ui.on_navigate(move |page| {
         if let Some(ui) = weak.upgrade() {
@@ -432,7 +453,7 @@ fn hide_window(ui: &AppWindow) {
     actions::update_live_timer(ui);
 }
 
-/// O controle só age com a janela do Vellcast em foco (spec §13).
+/// O controle só age com a janela do RdCast em foco (spec §13).
 /// Também recolhe a lista de salas em janelas estreitas e força a repintura
 /// completa quando o sistema descarta o conteúdo da janela (issue #6).
 fn track_window_focus(ui: &AppWindow) {

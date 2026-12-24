@@ -93,7 +93,7 @@ impl std::fmt::Debug for Settings {
 
 /// Servidor de teste do MVP (relay hospedado com TLS). Para usar um relay neste
 /// PC, configure `http://127.0.0.1:8788`: o app o inicia sozinho (`local_relay`).
-pub const DEFAULT_RELAY_URL: &str = "https://vellcast.nextestudios.com";
+pub const DEFAULT_RELAY_URL: &str = "https://rdcast.nextestudios.com";
 /// Padrão das versões anteriores; migrado para [`DEFAULT_RELAY_URL`].
 const LEGACY_DEFAULT_RELAY_URL: &str = "http://127.0.0.1:8788";
 
