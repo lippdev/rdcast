@@ -124,6 +124,11 @@ fn wire(ui: &AppWindow) {
         if let Some(ui) = w.upgrade() {
             update_quality_summary(&ui);
             crate::persist(&ui);
+            if ui.get_live()
+                && let Some(prefs) = with_state(|st| st.settings.stream.clone())
+            {
+                crate::live_controls::quick_switches(prefs.audio_mode(), prefs.adaptation());
+            }
         }
     });
     let w = ui.as_weak();
@@ -214,7 +219,7 @@ pub fn apply_stream_prefs(ui: &AppWindow) {
             .unwrap_or(1) as i32,
     );
     ui.set_custom_bitrate(p.custom_bitrate_kbps as f32);
-    ui.set_audio_index(i32::from(p.audio));
+    ui.set_audio_index(if p.audio == 1 { 0 } else { i32::from(p.audio) });
     ui.set_adaptive(p.adaptive);
     update_quality_summary(ui);
 }
@@ -416,7 +421,7 @@ fn on_session_event(ui: &AppWindow, event: SessionEvent) {
     let active = with_state(|st| st.live.is_some()).unwrap_or(false);
     match event {
         SessionEvent::Started {
-            encoder,
+            encoder: _,
             width,
             height,
             fps,
@@ -430,7 +435,7 @@ fn on_session_event(ui: &AppWindow, event: SessionEvent) {
                 }
             });
             ui.set_starting(false);
-            ui.set_live_video(format!("{width}×{height} @ {fps} · {encoder}").into());
+            ui.set_live_video(format!("{width}×{height} · {fps} FPS").into());
             ui.set_live_status(t("Transmitindo", "Streaming"));
             set_stream_message(ui, "", false);
             sync_live(ui);
@@ -466,7 +471,7 @@ fn on_session_event(ui: &AppWindow, event: SessionEvent) {
                 set_live_message(
                     ui,
                     &t(
-                        "A janela ou o monitor capturado não está mais disponível. Escolha outra fonte em Controles rápidos; sem nova fonte em 2 minutos, a transmissão é encerrada.",
+                        "A janela ou o monitor capturado não está mais disponível. Clique em Trocar em até 2 minutos.",
                         "The captured window or monitor is no longer available. Choose another source in Quick controls; without a new source within 2 minutes, the stream stops.",
                     ),
                     true,
@@ -476,13 +481,13 @@ fn on_session_event(ui: &AppWindow, event: SessionEvent) {
         }
         SessionEvent::VideoRestarted {
             source,
-            encoder,
+            encoder: _,
             width,
             height,
             fps,
         } => {
             if active {
-                ui.set_live_video(format!("{width}×{height} @ {fps} · {encoder}").into());
+                ui.set_live_video(format!("{width}×{height} · {fps} FPS").into());
                 ui.set_live_source(source.clone().into());
                 set_live_message(ui, "", false);
                 crate::live_controls::on_video_restarted(ui, &source, width, height, fps);

@@ -108,11 +108,16 @@ pub fn refuse_owner_action(ui: &AppWindow, room: &SavedRoom) -> bool {
 // Entrar com link
 
 fn paste_invite(ui: &AppWindow) {
+    if ui.get_provisioned() {
+        if let Some(link) = crate::provision::link() {
+            join_from_link(ui, &link);
+        }
+        return;
+    }
     match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
         Ok(text) => {
             let text: String = text.trim().chars().take(1024).collect();
-            ui.set_join_link(text.into());
-            set_home_message(ui, "", false);
+            join_from_link(ui, &text);
         }
         Err(e) => {
             tracing::warn!(%e, "área de transferência indisponível");

@@ -419,6 +419,20 @@ mod tests {
     }
 
     #[test]
+    fn quick_start_defaults() {
+        let mut prefs = StreamPrefs::default();
+        let q = prefs.quality();
+        assert_eq!(
+            (q.max_width, q.max_height, q.fps, q.bitrate_kbps),
+            (1920, 1080, 60, 10000)
+        );
+        assert_eq!(prefs.audio_mode(), vellcast_core::AudioMode::System);
+        assert_eq!(prefs.adaptation(), vellcast_core::Adaptation::Balanced);
+        prefs.adaptive = false;
+        assert_eq!(prefs.adaptation(), vellcast_core::Adaptation::Off);
+    }
+
+    #[test]
     fn stream_prefs_are_clamped_and_never_exceed_1080p60() {
         let p = StreamPrefs {
             profile: 9,

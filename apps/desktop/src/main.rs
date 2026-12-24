@@ -136,14 +136,17 @@ fn main() -> anyhow::Result<()> {
     };
 
     let rooms_path = settings_path.as_deref().map(rooms::path_next_to);
+    let private = provision::link().is_some();
     let room_book = rooms_path
         .as_deref()
+        .filter(|_| !private)
         .map(|p| rooms::load(p, actions::now_unix()))
         .unwrap_or_default();
 
     // Antes de criar a janela: a janela nativa precisa nascer opaca (issue #6).
     repaint::select_opaque_backend();
     let ui = AppWindow::new()?;
+    ui.set_provisioned(private);
     apply_settings_to_ui(&ui, &settings);
     select_language(settings.language);
     ui.set_version(env!("CARGO_PKG_VERSION").into());
@@ -176,7 +179,7 @@ fn main() -> anyhow::Result<()> {
             tray: None,
             window_visible: false,
             rooms: room_book,
-            rooms_path,
+            rooms_path: if private { None } else { rooms_path },
             sources: Vec::new(),
             encoders: Vec::new(),
             engine: None,

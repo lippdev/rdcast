@@ -774,7 +774,25 @@ fn apply_quality(ui: &AppWindow) {
     state(ui).invoke_close_panel();
 }
 
-/// Confirmação de reinício: troca de fonte ou qualidade que reinicia o vídeo.
+/// The two switches can change during capture without restarting video.
+pub fn quick_switches(audio: AudioMode, mode: Adaptation) {
+    with_controls(|c| {
+        if let Some(cur) = &mut c.current {
+            if cur.audio != audio {
+                send(Command::Apply(LiveChange::Audio(audio)));
+                cur.audio = audio;
+            }
+            if cur.adaptation != mode {
+                send(Command::Apply(LiveChange::Adaptation(mode)));
+                cur.adaptation = mode;
+                if let Some(pending) = &mut c.pending {
+                    pending.adaptation = mode;
+                }
+            }
+        }
+    });
+}
+
 pub fn switch_to(ui: &AppWindow, index: i32) {
     let Some(id) = with_state(|st| st.sources.get(index as usize).map(|s| s.id)).flatten() else {
         return;
