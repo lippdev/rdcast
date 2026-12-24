@@ -64,6 +64,9 @@ pub enum EncoderPreference {
     Auto,
     /// Encoder pelo nome retornado em [`list_encoders`].
     Named(String),
+    /// Exige aceleração por hardware, sem transferir a carga para a CPU.
+    HardwareOnly,
+    HardwareNamed(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

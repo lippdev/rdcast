@@ -31,8 +31,23 @@ jobs:
           } finally {
             if (!$app.HasExited) { $app.Kill() }
           }
+          $tray = Start-Process .\RdCast.exe -ArgumentList '--tray' -PassThru
+          try {
+            Start-Sleep 8
+            $tray.Refresh()
+            if ($tray.HasExited -or $tray.MainWindowHandle) { throw 'Tray mode failed' }
+            $cpu = $tray.TotalProcessorTime.TotalSeconds
+            Start-Sleep 10
+            $tray.Refresh()
+            if ($tray.HasExited) { throw 'Tray process exited' }
+            "Tray RAM MiB: $([math]::Round($tray.WorkingSet64/1MB,1))"
+            "Tray CPU % of one core: $([math]::Round(($tray.TotalProcessorTime.TotalSeconds-$cpu)*10,2))"
+          } finally {
+            if (!$tray.HasExited) { $tray.Kill() }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: RdCast-Windows-x64
           path: RdCast.exe
           if-no-files-found: error
+      - run: cargo test --release --locked -p vellcast-desktop

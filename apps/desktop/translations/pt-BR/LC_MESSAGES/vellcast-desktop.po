@@ -43,8 +43,8 @@ msgstr "Nenhuma sala ainda. As salas privadas chegam com o relay na Etapa 3."
 msgid "No controller"
 msgstr "Nenhum controle"
 
-msgid "A Confirm · B Back · LB/RB Section · LT/RT Tab · Start Menu"
-msgstr "A Confirmar · B Voltar · LB/RB Seção · LT/RT Aba · Start Menu"
+msgid "A Confirm · B Back · LB/RB Section · Start Menu"
+msgstr "A Confirmar · B Voltar · LB/RB Seção · Start Menu"
 
 msgid "Display name"
 msgstr "Nome de exibição"
@@ -742,3 +742,6 @@ msgstr "Cole o link privado do RdCast"
 
 msgid "Share screen"
 msgstr "Transmitir tela"
+
+msgid "Paste the private link on the home screen to load your rooms."
+msgstr "Cole o link privado na tela inicial para carregar suas salas."

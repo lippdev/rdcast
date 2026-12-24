@@ -214,14 +214,14 @@ export component StreamPage inherits VerticalLayout {
     Card {
         title: @tr("4. Room");
         if root.room-options.length == 0: Text {
-            text: @tr("You have no rooms yet. Create a private room to get an invite link.");
+            text: @tr("Paste the private link on the home screen to load your rooms.");
             color: Theme.text-secondary;
             font-size: Theme.fs-body;
             wrap: word-wrap;
         }
         if root.room-options.length == 0: HorizontalLayout {
             alignment: start;
-            VButton { text: @tr("Create a room"); clicked => { root.navigate(2); } }
+            VButton { text: @tr("Join with a link"); clicked => { root.navigate(0); } }
         }
         if root.room-options.length > 0: VSelect {
             label: @tr("Destination room");
@@ -236,7 +236,7 @@ export component StreamPage inherits VerticalLayout {
         VButton {
             text: root.starting ? @tr("Starting…") : @tr("Start streaming");
             primary: true;
-            enabled: !root.live && !root.starting && root.selected-source >= 0 && root.room-options.length > 0;
+            enabled: !root.live && !root.starting && !root.sources-loading && root.selected-source >= 0 && root.room-options.length > 0;
             clicked => { root.start-clicked(); }
         }
     }
@@ -404,12 +404,6 @@ export component RoomsPage inherits VerticalLayout {
                 text: @tr("Leave room");
                 clicked => { root.leave-room(root.room-index); }
             }
-        }
-        Text {
-            text: @tr("One person shares at a time. When you start sharing, it becomes your turn and the person sharing now is notified. You always choose what to share before anything is captured.");
-            color: Theme.text-secondary;
-            font-size: Theme.fs-caption;
-            wrap: word-wrap;
         }
     }
 
@@ -634,7 +628,7 @@ export component SettingsPage inherits VerticalLayout {
         }
         VTextField {
             label: @tr("Server address");
-            placeholder: "https://vellcast.nextestudios.com";
+            placeholder: "https://rdcast.nextestudios.com";
             text: root.relay-url;
             refocus-token: root.refocus-token;
             request-virtual-keyboard(t) => { root.request-virtual-keyboard(1, t); }

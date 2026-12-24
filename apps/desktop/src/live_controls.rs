@@ -174,9 +174,9 @@ fn unavailable_note(plan: PlanLimits, english: bool) -> String {
     if !by_engine.is_empty() {
         let list = by_engine.join(", ");
         parts.push(if english {
-            format!("{list}: not supported by Vellcast yet.")
+            format!("{list}: not supported by RdCast yet.")
         } else {
-            format!("{list}: ainda não suportados pelo Vellcast.")
+            format!("{list}: ainda não suportados pelo RdCast.")
         });
     }
     parts.join(" ")
@@ -955,11 +955,11 @@ mod tests {
         );
         assert_eq!(
             unavailable_note(PlanLimits::from_entitlement(2160, 120), false),
-            "1440p, 2160p, 120 FPS: ainda não suportados pelo Vellcast."
+            "1440p, 2160p, 120 FPS: ainda não suportados pelo RdCast."
         );
         assert_eq!(
             unavailable_note(PlanLimits::from_entitlement(1440, 60), true),
-            "2160p, 120 FPS: not included in your plan. 1440p: not supported by Vellcast yet."
+            "2160p, 120 FPS: not included in your plan. 1440p: not supported by RdCast yet."
         );
     }
 

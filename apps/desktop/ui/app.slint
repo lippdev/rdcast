@@ -3,7 +3,7 @@
 import { Theme, InputState, NavAction, TextOps } from "theme.slint";
 import { FocusRing, VButton, LiveBadge } from "widgets.slint";
 import { VirtualKeyboard } from "keyboard.slint";
-import { HomePage, StreamPage, RoomsPage, LivePage, SettingsPage, AccountPage, PlansPage, AboutPage, SourceItem, RoomItem } from "pages.slint";
+import { HomePage, StreamPage, RoomsPage, LivePage, SettingsPage, AboutPage, SourceItem, RoomItem } from "pages.slint";
 
 export { InputState, NavAction, TextOps, SourceItem, RoomItem }
 export { LiveControlsState, LiveSourceItem } from "live_controls.slint";
@@ -95,7 +95,7 @@ export component AppWindow inherits Window {
     icon: @image-url("../../discord-activity/public/favicon.png");
     min-width: 960px;
     min-height: 600px;
-    preferred-width: 1180px;
+    preferred-width: 1240px;
     preferred-height: 720px;
     // Alternar `repaint-toggle` força o renderer a redesenhar a janela inteira:
     // o gradiente de uma cor só tem os mesmos pixels da cor sólida (issue #6).
@@ -188,7 +188,6 @@ export component AppWindow inherits Window {
     out property <int> modal: 0;
     property <int> menu-index: 0;
     property <int> refocus-token: 0;
-    property <int> plan-tab: 0;
     property <length> scroll-y: 0;
 
     callback navigate(int);
@@ -236,8 +235,6 @@ export component AppWindow inherits Window {
         { icon: @image-url("icons/users.svg"), label: @tr("Rooms") },
         { icon: @image-url("icons/radio.svg"), label: @tr("Live") },
         { icon: @image-url("icons/settings.svg"), label: @tr("Settings") },
-        { icon: @image-url("icons/circle-user.svg"), label: @tr("Account") },
-        { icon: @image-url("icons/gem.svg"), label: @tr("Plans") },
         { icon: @image-url("icons/info.svg"), label: @tr("About") },
     ];
     out property <int> page-count: self.nav-items.length;
@@ -324,13 +321,6 @@ export component AppWindow inherits Window {
         }
     }
 
-    // LT/RT: abas da tela atual (hoje, só Planos tem abas).
-    public function tab-step(direction: int) {
-        if (root.current-page == 6) {
-            root.plan-tab = Math.mod(root.plan-tab + direction + 3, 3);
-        }
-    }
-
     // Analógico direito: rolagem da área central.
     public function scroll-step(direction: int) {
         root.scroll-y = clamp(root.scroll-y - direction * 80px, min(0px, flick.height - flick.content-height), 0px);
@@ -360,6 +350,11 @@ export component AppWindow inherits Window {
                     activated => { root.navigate(i); }
                 }
                 Rectangle { }
+                if root.tray-available: NavItem {
+                    icon: @image-url("icons/cast.svg");
+                    label: @tr("Minimize to tray");
+                    activated => { root.minimize-to-tray(); }
+                }
             }
         }
 
@@ -379,21 +374,13 @@ export component AppWindow inherits Window {
                     font-size: Theme.fs-caption;
                     wrap: word-wrap;
                 }
-                for room in root.rooms: HorizontalLayout {
-                    spacing: Theme.sp-2;
-                    Rectangle {
-                        width: 8px;
-                        height: 8px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 4px;
-                        background: room.live ? Theme.danger : Theme.text-muted;
-                    }
-                    Text {
-                        text: room.name;
-                        color: room.live ? Theme.text-primary : Theme.text-secondary;
-                        font-size: Theme.fs-body;
-                        overflow: elide;
-                        horizontal-stretch: 1;
+                for room[i] in root.rooms: MenuEntry {
+                    label: room.name;
+                    selected: root.rooms-index == i;
+                    activated => {
+                        root.rooms-index = i;
+                        root.stream-room-index = i;
+                        root.navigate(2);
                     }
                 }
                 Rectangle { }
@@ -531,9 +518,7 @@ export component AppWindow inherits Window {
                             request-virtual-keyboard(target, t) => { root.open-keyboard-for(target, t); }
                             test-relay => { root.test-relay(); }
                         }
-                        if root.current-page == 5: AccountPage { }
-                        if root.current-page == 6: PlansPage { tab <=> root.plan-tab; }
-                        if root.current-page == 7: AboutPage {
+                        if root.current-page == 5: AboutPage {
                             version: root.version;
                             licenses: root.licenses;
                             update-status: root.update-status;
@@ -548,7 +533,7 @@ export component AppWindow inherits Window {
             }
 
             // Barra de status
-            Rectangle {
+            if root.gamepads.length > 0: Rectangle {
                 height: 32px;
                 background: Theme.bg-0;
                 border-width: 0;
@@ -575,7 +560,7 @@ export component AppWindow inherits Window {
                         LiveBadge { text: @tr("LIVE"); }
                     }
                     Text {
-                        text: @tr("A Confirm · B Back · LB/RB Section · LT/RT Tab · Start Menu");
+                        text: @tr("A Confirm · B Back · LB/RB Section · Start Menu");
                         color: Theme.text-secondary;
                         font-size: Theme.fs-caption;
                         vertical-alignment: center;

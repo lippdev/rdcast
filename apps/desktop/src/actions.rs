@@ -205,7 +205,9 @@ pub fn stream_prefs_from_ui(
     encoders: &[EncoderInfo],
 ) -> StreamPrefs {
     let index = ui.get_encoder_index();
-    let encoder = if index <= 0 {
+    let encoder = if encoders.is_empty() {
+        previous.encoder.clone()
+    } else if index <= 0 {
         String::new()
     } else {
         encoders
@@ -245,7 +247,7 @@ fn update_quality_summary(ui: &AppWindow) {
 }
 
 fn set_encoder_options(ui: &AppWindow, encoders: &[EncoderInfo]) {
-    let auto = t("Automático · priorizar GPU", "Automatic · prefer GPU");
+    let auto = t("GPU automática", "Automatic GPU");
     let mut options = vec![auto];
     for e in encoders {
         let kind = if e.hardware {
@@ -551,7 +553,9 @@ fn start_stream(ui: &AppWindow) {
         audio = AudioMode::Off;
     }
     let encoder = if prefs.encoder.is_empty() || !encoders.iter().any(|e| e.name == prefs.encoder) {
-        EncoderPreference::Auto
+        EncoderPreference::HardwareOnly
+    } else if encoders.iter().any(|e| e.name == prefs.encoder && e.hardware) {
+        EncoderPreference::HardwareNamed(prefs.encoder.clone())
     } else {
         EncoderPreference::Named(prefs.encoder.clone())
     };
@@ -811,7 +815,7 @@ pub(crate) fn create_room(ui: &AppWindow, name: &str) {
             .filter(|n| !n.is_empty())
             .map_or_else(
                 || t("Minha sala", "My room").to_string(),
-                |n| format!("{} · Vellcast", n),
+                |n| format!("{} · RdCast", n),
             );
     }
     let Some((relay, key)) =
@@ -826,6 +830,34 @@ pub(crate) fn create_room(ui: &AppWindow, name: &str) {
             return;
         }
     };
+    let saved_hub = with_state(|st| {
+        st.rooms.rooms.iter().find(|room| {
+            room.relay == relay && room.joined && room.id.starts_with("hub.")
+        }).cloned()
+    }).flatten();
+    if let Some(mut saved) = saved_hub {
+        ui.set_rooms_busy(true);
+        let access = saved.viewer_token.clone();
+        background(ui, move || relay_api::create_hub_room(&relay, &access, &name), move |ui, result| {
+            ui.set_rooms_busy(false);
+            match result {
+                Ok(room) => {
+                    saved.id = room.id;
+                    saved.name = room.name;
+                    saved.created_at = now_unix();
+                    with_state(|st| st.rooms.add(saved));
+                    save_rooms();
+                    refresh_rooms_ui(ui);
+                    ui.set_new_room_name(SharedString::new());
+                    ui.set_rooms_index(0);
+                    ui.set_stream_room_index(0);
+                    set_rooms_message(ui, &t("Sala criada.", "Room created."), false);
+                }
+                Err(e) => set_rooms_message(ui, &e.user_message(en()), true),
+            }
+        });
+        return;
+    }
     ui.set_rooms_busy(true);
     set_rooms_message(ui, &t("Criando sala…", "Creating room…"), false);
     background(
@@ -872,6 +904,14 @@ fn make_invite(ui: &AppWindow, room_id: String) {
     let Some(room) = with_state(|st| st.rooms.get(&room_id).cloned()).flatten() else {
         return;
     };
+    if room.joined && room.id.starts_with("hub.") {
+        let link = format!("{}/#chave={}", room.relay, room.viewer_token);
+        match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(link)) {
+            Ok(()) => set_live_message(ui, &t("Link privado copiado.", "Private link copied."), false),
+            Err(_) => set_live_message(ui, &t("Falha ao copiar.", "Could not copy."), true),
+        }
+        return;
+    }
     if crate::lobby::refuse_owner_action(ui, &room) {
         return;
     }
@@ -961,8 +1001,8 @@ fn make_pairing(ui: &AppWindow, room_id: String) {
                     set_rooms_message(
                         ui,
                         &t(
-                            "Código criado. Na Activity do Vellcast no Discord, digite este código em até 5 minutos.",
-                            "Code created. In the Vellcast Activity on Discord, enter this code within 5 minutes.",
+                            "Código criado. Na Activity do RdCast no Discord, digite este código em até 5 minutos.",
+                            "Code created. In the RdCast Activity on Discord, enter this code within 5 minutes.",
                         ),
                         false,
                     );

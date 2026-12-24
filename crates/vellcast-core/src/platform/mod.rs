@@ -239,12 +239,20 @@ fn open_gpu(config: &SessionConfig, shared: &Arc<Shared>, out_w: u32, out_h: u32
             bitrate_kbps: config.quality.bitrate_kbps,
             keyframe_interval_s: KEYFRAME_INTERVAL_S,
             preferred: match &config.encoder {
-                EncoderPreference::Auto => None,
-                EncoderPreference::Named(n) => Some(n.clone()),
+                EncoderPreference::Auto | EncoderPreference::HardwareOnly => None,
+                EncoderPreference::Named(n) | EncoderPreference::HardwareNamed(n) => Some(n.clone()),
             },
         },
     )
     .map_err(map_encoder_error)?;
+    if matches!(
+        &config.encoder,
+        EncoderPreference::HardwareOnly | EncoderPreference::HardwareNamed(_)
+    ) && !encoder.descriptor().hardware {
+        return Err(CoreError::Encoder(
+            "GPU H.264 indisponível. Verifique o driver ou escolha um encoder de software.".into(),
+        ));
+    }
     let target = match config.source.kind {
         SourceKind::Window => CaptureTarget::Window(config.source.id.0 as isize),
         SourceKind::Monitor => CaptureTarget::Monitor(config.source.id.0 as isize),

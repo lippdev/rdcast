@@ -385,6 +385,20 @@ pub fn hub_rooms(base: &str, key: &str) -> Result<Vec<RoomView>, ApiError> {
     Ok(hub.rooms)
 }
 
+pub fn create_hub_room(base: &str, key: &str, name: &str) -> Result<RoomView, ApiError> {
+    let base = normalize_base(base)?;
+    let room: RoomView = finish(
+        agent()
+            .post(format!("{base}/api/hub/rooms"))
+            .header("Authorization", format!("Bearer {key}"))
+            .send_json(CreateRoomBody { name }),
+    )?;
+    if !is_hub_room(&room.id) {
+        return Err(ApiError::BadResponse);
+    }
+    Ok(room)
+}
+
 fn is_hub_room(id: &str) -> bool {
     id.strip_prefix("hub.").is_some_and(is_safe_id)
 }
@@ -523,8 +537,8 @@ impl InviteLinkError {
                 "Paste the invite link you received.",
             ),
             InviteLinkError::NotInvite => pick(
-                "Isso não é um link de convite do Vellcast. Ele termina em /watch#room=…&invite=….",
-                "This is not a Vellcast invite link. It ends with /watch#room=…&invite=….",
+                "Cole o link privado do RdCast ou um convite de sala.",
+                "Paste a private RdCast link or a room invitation.",
             ),
             InviteLinkError::Url(e) => {
                 if en {
@@ -805,6 +819,8 @@ mod tests {
             b"desktop-test-secret-desktop-test-se".to_vec(),
         );
         config.create_room_key = Some("chave-de-teste".into());
+        let hub_key = "desktop-hub-integration-test";
+        config.hub_key = Some(hub_key.into());
         let relay = vellcast_relay::Relay::new(config);
         let listener = rt
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
@@ -813,6 +829,13 @@ mod tests {
         rt.spawn(vellcast_relay::serve(relay, listener));
 
         health(&base).expect("healthz");
+        let rooms = hub_rooms(&base, hub_key).expect("listar hub");
+        assert_eq!(rooms[0].id, "hub.principal");
+        let extra = create_hub_room(&base, hub_key, "Amigos").expect("criar no hub");
+        let view = get_room(&base, &extra.id, hub_key).expect("consultar sala do hub");
+        assert_eq!(view.name, "Amigos");
+        let token = share_token(&base, &extra.id, hub_key, "PC").expect("transmitir no hub");
+        assert!(!token.is_empty());
         assert_eq!(
             create_room(&base, "", "Sem chave").err(),
             Some(ApiError::Unauthorized)

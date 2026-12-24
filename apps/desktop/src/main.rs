@@ -543,7 +543,7 @@ fn handle_action(ui: &AppWindow, action: Action) {
             ui.set_nav_focus_token(ui.get_nav_focus_token() + 1);
             actions::update_live_timer(ui);
         }
-        Route::Tab(delta) => ui.invoke_tab_step(delta),
+        Route::Tab(_) => {}
         Route::Scroll(delta) => ui.invoke_scroll_step(delta),
         Route::OpenMenu => ui.invoke_open_menu(),
         Route::Unassigned => tracing::debug!(?action, "ação sem função nesta tela"),

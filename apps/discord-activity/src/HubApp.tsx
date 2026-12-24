@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
-  Check,
   Copy,
   Laptop,
   LayoutGrid,
@@ -133,14 +132,8 @@ export function HubApp() {
   const [isPip, setIsPip] = useState(false);
   const [hudVisible, setHudVisible] = useState(false);
 
-  // Modal de conexão do app desktop (Rust + GPUI)
-  const [desktopModal, setDesktopModal] = useState<{
-    roomName: string;
-    roomId: string;
-    streamRoomId: string;
-    publisherToken: string;
-  } | null>(null);
-  const [copiedField, setCopiedField] = useState<string | null>(null);
+  // Modal de conexão do app desktop
+  const [desktopModal, setDesktopModal] = useState<string | null>(null);
 
   const publisherRef = useRef<BrowserPublisher | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -589,32 +582,8 @@ export function HubApp() {
     publisherRef.current?.stop('Transmissão encerrada.');
   };
 
-  const openDesktopModal = async () => {
-    if (!hubKey || !selectedRoom) return;
-    try {
-      const cleanName = confirmedName ?? undefined;
-      const share = await shareHubRoom(hubKey, selectedRoom.id, cleanName);
-      setCopiedField(null);
-      setDesktopModal({
-        roomName: selectedRoom.name,
-        roomId: selectedRoom.id,
-        streamRoomId: share.streamRoomId,
-        publisherToken: share.publisherToken,
-      });
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erro ao gerar token desktop.');
-    }
-  };
-
-  const copyField = async (id: string, value: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedField(id);
-      toast.success(`${label} copiado`);
-      window.setTimeout(() => setCopiedField((prev) => (prev === id ? null : prev)), 1800);
-    } catch {
-      toast.error(`Não foi possível copiar ${label.toLowerCase()}.`);
-    }
+  const openDesktopModal = () => {
+    if (selectedRoom) setDesktopModal(selectedRoom.name);
   };
 
   const toggleFullscreen = () => {
@@ -1258,7 +1227,7 @@ export function HubApp() {
                       <button
                         type="button"
                         className="hud-btn"
-                        title="Conectar app desktop (Rust + GPUI)"
+                        title="Conectar app desktop"
                         onClick={() => void openDesktopModal()}
                       >
                         <Laptop size={15} strokeWidth={1.9} />
@@ -1790,7 +1759,7 @@ export function HubApp() {
         )}
       </AnimatePresence>
 
-      {/* Modal centralizado do App Desktop (Rust + GPUI) */}
+      {/* Modal centralizado do App Desktop */}
       <AnimatePresence>
         {desktopModal && (
           <motion.div
@@ -1816,7 +1785,7 @@ export function HubApp() {
                 <div>
                   <h2 id="desktop-modal-title">Conectar App Desktop</h2>
                   <p className="muted small">
-                    Sala <strong>{desktopModal.roomName}</strong> · RdCast Desktop (Rust + GPUI)
+                    Sala <strong>{desktopModal}</strong> · RdCast Desktop
                   </p>
                 </div>
                 <button
@@ -1829,56 +1798,14 @@ export function HubApp() {
                 </button>
               </div>
 
-              <div className="modal-field">
-                <span>WebSocket</span>
-                <code className="mono">{`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`}</code>
-                <button
-                  type="button"
-                  className="btn-surface"
-                  onClick={() =>
-                    void copyField(
-                      'ws',
-                      `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`,
-                      'WebSocket',
-                    )
-                  }
-                >
-                  {copiedField === 'ws' ? <Check size={14} /> : <Copy size={14} />}
-                  <span>{copiedField === 'ws' ? 'Copiado' : 'Copiar'}</span>
-                </button>
-              </div>
-
-              <div className="modal-field">
-                <span>Canal da transmissão</span>
-                <code className="mono">{desktopModal.streamRoomId}</code>
-                <button
-                  type="button"
-                  className="btn-surface"
-                  onClick={() => void copyField('room', desktopModal.streamRoomId, 'Canal da transmissão')}
-                >
-                  {copiedField === 'room' ? <Check size={14} /> : <Copy size={14} />}
-                  <span>{copiedField === 'room' ? 'Copiado' : 'Copiar'}</span>
-                </button>
-              </div>
-
-              <div className="modal-field">
-                <span>Token de transmissão</span>
-                <code className="mono">{desktopModal.publisherToken}</code>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() =>
-                    void copyField('token', desktopModal.publisherToken, 'Token de transmissão')
-                  }
-                >
-                  {copiedField === 'token' ? <Check size={14} /> : <Copy size={14} />}
-                  <span>{copiedField === 'token' ? 'Copiado' : 'Copiar'}</span>
-                </button>
-              </div>
-
+              <p>
+                No RdCast para Windows, clique em Colar link e entre na sala. Escolha a
+                janela ou o monitor e confirme em Iniciar transmissão.
+              </p>
               <div className="modal-footer">
-                <button type="button" className="btn-surface" onClick={() => setDesktopModal(null)}>
-                  Fechar
+                <button type="button" className="primary" onClick={() => void copyPrivateLink()}>
+                  <Copy size={16} />
+                  Copiar link privado
                 </button>
               </div>
             </motion.div>

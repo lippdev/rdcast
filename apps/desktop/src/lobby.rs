@@ -184,6 +184,7 @@ fn join_from_link(ui: &AppWindow, input: &str) {
                     actions::refresh_rooms_ui(ui);
                     ui.set_join_link(SharedString::new());
                     set_home_message(ui, "", false);
+                    ui.set_stream_room_index(0);
                     open_room(ui, 0);
                 }
                 Err(e) => set_home_message(ui, &join_error_message(&e), true),
@@ -441,7 +442,7 @@ fn share_screen(ui: &AppWindow, index: i32) {
         return;
     }
     ui.set_stream_room_index(index);
-    let someone = ui.get_room_share_active() && !ui.get_room_share_mine();
+    let someone = !room.id.starts_with("hub.") && ui.get_room_share_active() && !ui.get_room_share_mine();
     let msg = match (someone, en()) {
         (true, false) => format!(
             "Escolha o que compartilhar e toque em Iniciar transmissão. Na sala “{}”, a vez passa para você e quem compartilha agora é avisado.",
