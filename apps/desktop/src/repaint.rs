@@ -180,10 +180,10 @@ mod tests {
         slint::platform::set_platform(Box::new(TestPlatform(window.clone())))
             .expect("plataforma de teste");
         let ui = AppWindow::new().expect("janela");
-        ui.window().set_size(slint::PhysicalSize::new(490, 604));
+        ui.window().set_size(slint::PhysicalSize::new(490, 536));
         ui.show().expect("mostrar");
 
-        let (w, h) = (490usize, 604usize);
+        let (w, h) = (490usize, 536usize);
         let mut buffer = vec![slint::Rgb8Pixel::default(); w * h];
         let draw = |buffer: &mut [slint::Rgb8Pixel]| {
             let mut covered = None;
@@ -196,7 +196,7 @@ mod tests {
 
         assert_eq!(
             draw(&mut buffer),
-            Some((490, 604)),
+            Some((490, 536)),
             "primeiro quadro é completo"
         );
         assert_eq!(draw(&mut buffer), None, "sem mudanças, nada é redesenhado");
@@ -205,7 +205,7 @@ mod tests {
         force_full_repaint(&ui);
         assert_eq!(
             draw(&mut buffer),
-            Some((490, 604)),
+            Some((490, 536)),
             "repintura completa forçada"
         );
         assert_eq!(draw(&mut buffer), None);
@@ -213,7 +213,7 @@ mod tests {
         assert!(buffer == first, "a alternância não pode mudar a imagem");
 
         force_full_repaint(&ui);
-        assert_eq!(draw(&mut buffer), Some((490, 604)));
+        assert_eq!(draw(&mut buffer), Some((490, 536)));
         assert!(buffer == first);
     }
 }

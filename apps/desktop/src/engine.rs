@@ -87,6 +87,19 @@ fn run(rx: mpsc::Receiver<Command>, deliver: std::sync::Arc<dyn Fn(EngineMsg) + 
                 ));
             }
             Command::Start(config) => {
+                // A window may disappear while the publisher token is being issued.
+                // Never substitute another target, even if Windows recycled its handle.
+                if !vellcast_core::list_sources().is_ok_and(|sources| {
+                    sources
+                        .iter()
+                        .any(|s| crate::actions::same_source(s, &config.source))
+                }) {
+                    deliver(EngineMsg::StartFailed(
+                        "A fonte escolhida não está mais disponível. Escolha outra tela ou janela."
+                            .into(),
+                    ));
+                    continue;
+                }
                 if let Some(old) = session.take() {
                     old.stop();
                 }

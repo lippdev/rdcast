@@ -64,7 +64,7 @@ component Switch inherits Rectangle {
 export component AppWindow inherits Window {
  title: "RdCast";
  icon: @image-url("../../discord-activity/public/favicon.png");
- no-frame: true; width: 490px; height: 604px; background: root.repaint-toggle ? @linear-gradient(0deg, #141618 0%, #141618 100%) : #141618;
+ no-frame: true; width: 490px; height: 536px; background: root.repaint-toggle ? @linear-gradient(0deg, #141618 0%, #141618 100%) : #141618;
  default-font-family: "Source Sans 3 ExtraLight";
     in property <bool> repaint-toggle;
     default-font-size: 16px;
@@ -166,7 +166,7 @@ export component AppWindow inherits Window {
     callback test-relay;
     callback refresh-sources;
     callback stream-prefs-changed;
-    callback start-stream;
+
     callback stop-stream;
     callback create-room(string);
     callback make-invite(int);
@@ -194,7 +194,7 @@ export component AppWindow inherits Window {
     in property <bool> provisioned;
     in property <[string]> presets: ["Recomendado","Ultra","Leve","Desktop","Personalizado"];
     profiles := PopupWindow {
-        x: 298px; y: 258px; width: 168px; height: 164px;
+        x: 298px; y: 174px; width: 168px; height: 164px;
         Rectangle { background: #303338; border-radius: 8px;
             VerticalLayout { padding: 4px; spacing: 4px;
                 for v[i] in ["Recomendado","Ultra","Leve","Desktop"]: Btn {
@@ -239,7 +239,7 @@ export component AppWindow inherits Window {
         triggered => { if !root.sources-loading && !root.scanning { root.scan-sources(); } }
     }
     property <bool> windows;
-    property <bool> ready: selected-source >= 0 && room-names.length > 0 && !joining && !sources-loading && !starting;
+    property <bool> ready: room-names.length > 0 && !joining && !sources-loading && !starting;
     property <bool> locked: live || starting;
     property <int> preset: custom-height-index == 2 && custom-fps-index == 1 && custom-bitrate == 10000 ? 0 :
         custom-height-index == 2 && custom-fps-index == 1 && custom-bitrate == 16000 ? 1 :
@@ -248,10 +248,12 @@ export component AppWindow inherits Window {
     function save() { root.profile = 4; root.stream-prefs-changed(); }
     function pick() {
         root.pending = -1;
-        root.windows = root.selected-source >= 0 && !root.sources[root.selected-source].monitor;
+        root.windows = root.live && root.selected-source >= 0 && !root.sources[root.selected-source].monitor;
         root.modal = 1; keys.focus();
         root.preview-sources();
     }
+    changed live => { if root.modal == 1 { root.modal = 0; } }
+    changed modal => { if root.modal != 1 { root.pending = -1; } }
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(e) => {
@@ -276,7 +278,7 @@ export component AppWindow inherits Window {
     }
     Rectangle { border-radius: 18px; border-width: 1px; border-color: #373a40; }
     VerticalLayout {
-        y: 51px; height: 553px; padding: 24px; padding-top: 20px; spacing: 11px;
+        y: 51px; height: 485px; padding: 24px; padding-top: 20px; spacing: 11px;
         HorizontalLayout {
             height: 38px; spacing: 8px;
             Label { text: root.live ? "Ao vivo" : "Transmitir tela"; font-family: "Bricolage Grotesque 96pt ExtraBold"; font-size: 26px; font-weight: 700; letter-spacing: -0.8px; color: root.live ? #fa6464 : white; animate color { duration: 200ms; } }
@@ -284,25 +286,12 @@ export component AppWindow inherits Window {
             Btn { width: 132px; arrow: true; label: root.room-names.length > 0 ? root.room-names[root.stream-room-index] : "Sala"; clicked => { if !root.locked && root.room-names.length > 0 { rooms-popup.show(); } } }
 
         }
-        Rectangle {
-            height: 74px; border-radius: 15px; border-width: 1px; border-color: src-hit.has-hover ? #978037 : #34373c; background: src-hit.pressed ? #302e22 : src-hit.has-hover ? #232528 : #191b1d;
-            animate border-color, background { duration: 145ms; easing: ease-out; }
-            HorizontalLayout {
-                padding: 10px; spacing: 13px;
-                Rectangle {
-                    width: 86px; height: 52px; clip: true; background: #25282b; border-radius: 6px;
-                    if root.selected-source < 0 || root.sources[root.selected-source].preview.width == 0 : Image { source: @image-url("icons/cast.svg"); colorize: #facc15; width: 26px; height: 26px; }
-                    if root.selected-source >= 0 && root.sources[root.selected-source].preview.width > 0 : Image { x: 0; y: 0; width: 100%; height: 100%; source: root.sources[root.selected-source].preview; image-fit: contain; }
-                }
-                VerticalLayout {
-                    Label { text: root.selected-source >= 0 ? root.sources[root.selected-source].monitor ? "Tela " + (root.selected-source + 1) : root.sources[root.selected-source].title : root.sources-loading ? "Buscando telas…" : "Escolher tela"; }
-                    Label { font-family: "JetBrains Mono"; font-size: 11px; color: #abaeb4; text: root.selected-source >= 0 ? root.sources[root.selected-source].detail : root.sources-message; }
-                }
-                Label { width: 52px; color: #facc15; text: "Trocar"; }
-            }
-            src-hit := TouchArea { enabled: !root.starting; mouse-cursor: pointer; clicked => { root.pick(); } }
+        if root.live : HorizontalLayout {
+            height: 36px; spacing: 10px;
+            Label { text: root.live-source; }
+            Btn { width: 122px; label: "Trocar fonte"; clicked => { root.pick(); } }
         }
-        HorizontalLayout {
+        if !root.live : HorizontalLayout {
             height: 36px; Label { text: "Qualidade"; }
             Btn { width: 144px; arrow: true; label: root.presets[root.preset]; enabled: !root.locked; clicked => { profiles.show(); } }
         }
@@ -347,7 +336,7 @@ export component AppWindow inherits Window {
             text: root.copy-status != "" ? root.copy-status : root.live ? root.live-uptime + "   " + root.live-video + "   " + root.live-message : root.joining ? "Conectando à sala…" : root.home-message-error ? root.home-message : root.update-status != "" ? root.update-status : root.room-names.length == 0 ? "Configure o link da sala nas preferências." : root.stream-message;
         }
         Btn { share: !root.live && !root.starting && !root.home-message-error; height: 46px; primary: true; stop: root.live; enabled: root.live || root.ready || (root.home-message-error && !root.joining); label: !root.live && root.home-message-error ? "Reconectar à sala" : root.live ? "Encerrar transmissão" : root.starting ? "Iniciando…" : "Iniciar transmissão";
-            clicked => { if root.live { root.stop-stream(); } else if root.home-message-error { root.paste-invite(); } else { root.save(); root.start-stream(); } }
+            clicked => { if root.live { root.stop-stream(); } else if root.home-message-error { root.paste-invite(); } else { root.pick(); } }
         }
     }
     Rectangle {
@@ -358,7 +347,7 @@ export component AppWindow inherits Window {
         TouchArea { clicked => { root.modal = 0; } }
         Rectangle {
             width: 444px; height: 512px; border-radius: 16px; background: #191b1d; border-width: 1px; border-color: #393c41;
-            y: root.modal == 0 ? 58px : 46px;
+            y: root.modal == 0 ? 24px : 12px;
             animate y { duration: 180ms; easing: ease-out; }
             TouchArea {}
             if root.modal == 1 : VerticalLayout {
@@ -368,27 +357,37 @@ export component AppWindow inherits Window {
                     Btn { label: "Telas"; selected: !root.windows; clicked => { root.windows = false; root.pending = -1; } }
                     Btn { label: "Janelas"; selected: root.windows; clicked => { root.windows = true; root.pending = -1; } }
                 }
-                if root.windows && root.sources.length == root.monitor-count && !root.sources-loading : Label { horizontal-alignment: center; color: #abaeb4; text: "Abra uma janela para ela aparecer aqui."; }
+                if root.sources-loading || (root.windows ? root.sources.length == root.monitor-count : root.monitor-count == 0) : Label {
+                    height: 26px; horizontal-alignment: center; color: #abaeb4;
+                    text: root.sources-loading ? "Buscando fontes…" : root.windows ? "Abra uma janela para ela aparecer aqui." : "Nenhuma tela disponível.";
+                }
                 ScrollView {
                     viewport-width: self.visible-width;
                     viewport-height: max(self.visible-height,ceil((root.windows ? root.sources.length - root.monitor-count : root.monitor-count) / 2) * 148px);
                     for item[i] in root.sources: Rectangle {
-                        visible: item.monitor != root.windows;
+                        visible: !root.sources-loading && item.monitor != root.windows;
                         property <int> pos: item.monitor ? i : i - root.monitor-count;
                         x: mod(pos,2) * 196px; y: floor(pos / 2) * 148px;
                         width: 190px; height: 140px; border-radius: 13px; background: tap.has-hover ? #303338 : #202225; animate background { duration: 130ms; } border-width: 2px;
-                        border-color: root.pending == i || (root.pending < 0 && root.selected-source == i) ? #facc15 : tap.has-hover ? #777 : #303338;
+                        border-color: root.pending == i ? #facc15 : tap.has-hover ? #777 : #303338;
                         animate border-color { duration: 150ms; }
                         VerticalLayout { padding: 7px;
                             Image { width: 176px; height: 94px; source: item.preview.width > 0 ? item.preview : @image-url("icons/cast.svg"); image-fit: contain; }
                             Label { text: item.title; font-size: 14px; }
                         }
-                        tap := TouchArea { enabled: !root.sources-loading; mouse-cursor: pointer; clicked => { root.pending = i; } double-clicked => { root.choose-source(i); root.modal = 0; } }
+                        tap := TouchArea { enabled: !root.sources-loading; mouse-cursor: pointer; clicked => { root.pending = i; } }
                     }
                 }
                 HorizontalLayout { spacing: 8px;
                     Btn { label: "Cancelar"; clicked => { root.modal = 0; } }
-                    Btn { label: "Selecionar"; primary: true; enabled: (root.pending >= 0 || (root.selected-source >= 0 && root.sources[root.selected-source].monitor != root.windows)) && !root.sources-loading; clicked => { root.choose-source(root.pending >= 0 ? root.pending : root.selected-source); root.modal = 0; } }
+                    Btn { label: root.live ? "Trocar fonte" : "Transmitir agora"; primary: true;
+                        enabled: root.pending >= 0 && root.pending < root.sources.length && root.sources[root.pending].monitor != root.windows && !root.sources-loading && (root.live || root.ready);
+                        clicked => {
+                            if !root.live { root.save(); }
+                            root.choose-source(root.pending);
+                            root.modal = 0;
+                        }
+                    }
                 }
             }
             if root.modal == 2 : VerticalLayout {

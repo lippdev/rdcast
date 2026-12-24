@@ -119,12 +119,19 @@ fn wire(ui: &AppWindow) {
     ui.on_choose_source(move |i| {
         if let Some(ui) = w.upgrade()
             && !ui.get_sources_loading()
+            && ui.get_modal() == 1
+            && !ui.get_starting()
             && i >= 0
+            && ui.get_pending() == i
+            && with_state(|st| st.sources.get(i as usize).is_some()).unwrap_or(false)
         {
             if ui.get_live() {
                 crate::live_controls::switch_to(&ui, i);
             }
             ui.set_selected_source(i);
+            if !ui.get_live() {
+                start_stream(&ui);
+            }
         }
     });
     let w = ui.as_weak();
@@ -143,12 +150,6 @@ fn wire(ui: &AppWindow) {
             {
                 crate::live_controls::quick_switches(prefs.audio_mode(), prefs.adaptation());
             }
-        }
-    });
-    let w = ui.as_weak();
-    ui.on_start_stream(move || {
-        if let Some(ui) = w.upgrade() {
-            start_stream(&ui);
         }
     });
     let w = ui.as_weak();
@@ -334,7 +335,7 @@ fn source_detail(s: &SourceInfo) -> String {
     }
 }
 
-fn same_source(a: &SourceInfo, b: &SourceInfo) -> bool {
+pub(crate) fn same_source(a: &SourceInfo, b: &SourceInfo) -> bool {
     a.kind == b.kind && a.id == b.id && a.process_id == b.process_id
 }
 
@@ -424,15 +425,15 @@ fn set_sources(ui: &AppWindow, result: Result<Vec<SourceInfo>, String>) {
             "No window or monitor found. Open the game and select Refresh list.",
         ));
     }
-    let selected = if ui.get_selected_source() < 0 && count > 0 && !passive {
-        0
-    } else {
+    let selected = if ui.get_live() {
         remap_source(&old, &list, ui.get_selected_source())
+    } else {
+        -1
     };
     ui.set_sources(ModelRc::new(VecModel::from(items)));
     ui.set_pending(pending);
     ui.set_selected_source(selected);
-    if (!passive || missing_preview) && (ui.get_modal() == 1 || selected >= 0) {
+    if (!passive || missing_preview) && ui.get_modal() == 1 {
         crate::preview::load(ui, list.clone());
     }
     with_state(|st| st.sources = list);
@@ -766,6 +767,9 @@ pub fn sync_live(ui: &AppWindow) {
     let live =
         with_state(|st| st.live.as_ref().is_some_and(|l| l.started.is_some())).unwrap_or(false);
     ui.set_live(live);
+    if !live {
+        ui.set_selected_source(-1);
+    }
     with_state(|st| {
         if let Some(tray) = &st.tray {
             tray.set_live(live, st.settings.language);

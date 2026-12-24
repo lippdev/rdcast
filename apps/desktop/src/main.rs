@@ -456,9 +456,6 @@ fn show_window(ui: &AppWindow) {
     });
     with_state(|st| st.window_visible = true);
     if !ui.get_live() && !ui.get_starting() {
-        if !ui.get_sources_loading() {
-            actions::refresh_sources(ui);
-        }
         if !ui.get_joining()
             && let Some(link) = provision::link()
         {
