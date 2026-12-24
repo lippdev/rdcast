@@ -461,6 +461,7 @@ fn on_engine_msg(ui: &AppWindow, msg: EngineMsg) {
                 true,
             );
             sync_live(ui);
+            crate::update_ui::check_if_idle(ui);
         }
         EngineMsg::Event(event) => on_session_event(ui, event),
         EngineMsg::Stats(stats) => {
@@ -609,6 +610,9 @@ fn set_live_message(ui: &AppWindow, text: &str, error: bool) {
 }
 
 fn start_stream(ui: &AppWindow) {
+    if ui.get_restarting() {
+        return;
+    }
     if with_state(|st| st.live.is_some()).unwrap_or(true) {
         return;
     }
@@ -728,6 +732,7 @@ fn start_stream(ui: &AppWindow) {
                 if matches!(e, ApiError::RoomGone | ApiError::ParticipantRevoked) {
                     forget_room(ui, &room.id);
                 }
+                crate::update_ui::check_if_idle(ui);
                 set_stream_message(ui, &e.user_message(en()), true);
             }
         },
@@ -759,7 +764,7 @@ fn end_live(ui: &AppWindow, message: Option<&str>) {
         }
     }
     sync_live(ui);
-    crate::update_ui::apply_staged_if_idle(ui);
+    crate::update_ui::check_if_idle(ui);
 }
 
 /// Propaga o estado "ao vivo" para janela, barra lateral, bandeja e timer.

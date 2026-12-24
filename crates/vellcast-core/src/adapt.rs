@@ -131,6 +131,7 @@ pub struct Adapter {
     fps: u32,
     last_decrease_ms: Option<u64>,
     last_change_ms: u64,
+    last_fps_change_ms: u64,
     stable_since_ms: u64,
     overload_streak: u32,
     min_rtt_ms: Option<f32>,
@@ -152,6 +153,7 @@ impl Adapter {
             fps: max_fps,
             last_decrease_ms: None,
             last_change_ms: now_ms,
+            last_fps_change_ms: now_ms,
             stable_since_ms: now_ms,
             overload_streak: 0,
             min_rtt_ms: None,
@@ -262,6 +264,9 @@ impl Adapter {
             self.last_decrease_ms = Some(now_ms);
             self.stable_since_ms = now_ms;
         }
+        if self.fps != fps {
+            self.last_fps_change_ms = now_ms;
+        }
         self.bitrate = bitrate;
         self.fps = fps;
         self.last_change_ms = now_ms;
@@ -338,19 +343,19 @@ impl Adapter {
         // Estável: recuperação lenta, um passo por vez.
         let stable_for = now_ms.saturating_sub(self.stable_since_ms);
         let since_change = now_ms.saturating_sub(self.last_change_ms);
+        if self.fps < self.max_fps
+            && stable_for >= timing.fps_restore_after
+            && now_ms.saturating_sub(self.last_fps_change_ms) >= timing.increase_after
+            && let Some(fps) = self.step_fps_up()
+        {
+            return self.change(now_ms, self.bitrate, fps, Reason::Recovery);
+        }
         if self.bitrate < self.max_bitrate
             && stable_for >= timing.increase_after
             && since_change >= timing.increase_after / 2
         {
             let step = (self.max_bitrate / 20).max(100);
             return self.change(now_ms, self.bitrate + step, self.fps, Reason::Recovery);
-        }
-        if self.fps < self.max_fps
-            && stable_for >= timing.fps_restore_after
-            && since_change >= timing.increase_after
-            && let Some(fps) = self.step_fps_up()
-        {
-            return self.change(now_ms, self.bitrate, fps, Reason::Recovery);
         }
         None
     }
@@ -600,5 +605,34 @@ mod tests {
             a.update(t * 1000, calm());
         }
         assert_eq!(a.bitrate_kbps(), 3000);
+    }
+
+    #[test]
+    fn balanced_recovers_fps_before_bitrate_is_fully_restored() {
+        let mut a = Adapter::new(Adaptation::Balanced, 10000, 60, 0);
+        for i in 1..=3 {
+            a.update(
+                i * 1000,
+                Signals {
+                    encode_ms: 30.0,
+                    ..calm()
+                },
+            );
+        }
+        assert!(a.fps() < 60);
+        for i in 4..=9 {
+            a.update(
+                i * 1000,
+                Signals {
+                    network_dropped: 1,
+                    ..calm()
+                },
+            );
+        }
+        for i in 10..=24 {
+            a.update(i * 1000, calm());
+        }
+        assert_eq!(a.fps(), 60);
+        assert!(a.bitrate_kbps() < 10000);
     }
 }

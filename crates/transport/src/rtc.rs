@@ -1,8 +1,9 @@
 //! One UDP connection per viewer. Share encoded buffers, never capture or encode per peer.
 
+use super::health::Health;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -97,8 +98,7 @@ fn codec(video: bool, profile: &str) -> RTCRtpCodecCapability {
             clock_rate: 48000,
             channels: 2,
             sdp_fmtp_line:
-                "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=192000"
-                    .into(),
+                "minptime=10;useinbandfec=1;stereo=1;sprop-stereo=1;maxaveragebitrate=192000".into(),
             ..Default::default()
         }
     }
@@ -153,16 +153,23 @@ async fn serve(
 async fn feedback(
     sender: Arc<RTCRtpSender>,
     events: mpsc::Sender<PublisherEvent>,
-    stats: Arc<Stats>,
+    health: Option<Weak<Mutex<Health>>>,
 ) {
+    let params = sender.get_parameters().await;
     while let Ok((packets, _)) = sender.read_rtcp().await {
-        // RTCP reports loss in units of 1/256. Ignore isolated small losses (< ~3%).
-        if packets.iter().any(|p| {
-            p.as_any()
-                .downcast_ref::<webrtc::rtcp::receiver_report::ReceiverReport>()
-                .is_some_and(|r| r.reports.iter().any(|block| block.fraction_lost >= 8))
-        }) {
-            stats.loss_reports.fetch_add(1, Ordering::Relaxed);
+        if let Some(peer) = health.as_ref().and_then(Weak::upgrade)
+            && let Some(loss) = packets
+                .iter()
+                .filter_map(|p| {
+                    p.as_any()
+                        .downcast_ref::<webrtc::rtcp::receiver_report::ReceiverReport>()
+                })
+                .flat_map(|rr| &rr.reports)
+                .filter(|block| params.encodings.iter().any(|e| e.ssrc == block.ssrc))
+                .map(|block| block.fraction_lost)
+                .max()
+        {
+            peer.lock().unwrap().report(std::time::Instant::now(), loss);
         }
         if packets.iter().any(|p| {
             p.as_any()
@@ -194,9 +201,11 @@ async fn stream(
         "audio".into(),
         "rdcast".into(),
     ));
+    let health = Arc::new(Mutex::new(Health::default()));
     for track in [&video, &audio] {
         let sender = pc.add_track(track.clone()).await?;
-        tokio::spawn(feedback(sender, events.clone(), stats.clone()));
+        let receiver = Arc::ptr_eq(track, &video).then(|| Arc::downgrade(&health));
+        tokio::spawn(feedback(sender, events.clone(), receiver));
     }
     let (ice_tx, mut ice_rx) = mpsc::channel(48);
     pc.on_ice_candidate(Box::new(move |candidate| {
@@ -231,6 +240,7 @@ async fn stream(
                 State::Connected if !connected => {
                     tracing::info!(viewer = %id, "WebRTC UDP conectado");
                     connected = true;
+                    stats.viewers.register(&health);
                     frames = frames.resubscribe();
                     let _ = events.try_send(PublisherEvent::KeyframeRequested);
                 }
@@ -273,7 +283,7 @@ async fn stream(
                     Ok(data) => data,
                     Err(broadcast::error::RecvError::Closed) => break,
                     Err(_) => {
-                        stats.video_dropped.fetch_add(1, Ordering::Relaxed);
+                        // Only this receiver lagged behind the shared broadcast buffer.
                         frames = frames.resubscribe();
                         waiting = true;
                         let _ = events.try_send(PublisherEvent::KeyframeRequested);

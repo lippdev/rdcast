@@ -42,6 +42,25 @@ jobs:
           } finally {
             if (!$app.HasExited) { $app.Kill() }
           }
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class RdWindow {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+            public static extern IntPtr FindWindow(string cls, string title);
+            [DllImport("user32.dll")]
+            public static extern bool IsIconic(IntPtr hwnd);
+          }
+          '@
+          $mini = Start-Process .\RdCast.exe -ArgumentList '--minimized' -PassThru
+          try {
+            Start-Sleep 8
+            $hwnd = [RdWindow]::FindWindow($null, 'RdCast')
+            if ($mini.HasExited -or ![RdWindow]::IsIconic($hwnd)) { throw 'Minimized startup failed' }
+            Write-Output 'Minimized startup verified'
+          } finally {
+            if (!$mini.HasExited) { $mini.Kill() }
+          }
           $tray = Start-Process .\RdCast.exe -ArgumentList '--tray' -PassThru
           try {
             Start-Sleep 8
@@ -66,4 +85,4 @@ jobs:
           name: RdCast-Windows-x64
           path: RdCast.exe
           if-no-files-found: error
-      - run: cargo test --release --locked -p vellcast-desktop -p vellcast-encoder -p vellcast-core --lib --bins --test windows_encoder
+      - run: cargo test --release --locked -p vellcast-desktop -p vellcast-encoder -p vellcast-transport -p vellcast-core --lib --bins --test windows_encoder

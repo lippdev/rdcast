@@ -1,9 +1,9 @@
 //! Auto-update do RdCast desktop via backend privado na VPS (`/api/hub/desktop/*`).
 //!
-//! - Verifica silenciosamente 5 s após abrir e a cada 30 min em segundo plano.
+//! - Verifica silenciosamente 5 s após abrir e a cada 1 min em segundo plano.
 //! - Baixa e confere o SHA-256 em thread separada (nunca trava a interface).
 //! - Se não houver transmissão ativa, aplica a troca atômica e reinicia o app.
-//! - Se houver live ativa, aguarda o fim da transmissão (ou clique em "Atualizar agora").
+//! - Se houver live ativa, aguarda o fim da transmissão.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -17,7 +17,7 @@ use crate::updater::{self, CheckOutcome, HubCheckOutcome, HubManifest, Manifest}
 use crate::with_state;
 
 const INITIAL_CHECK_DELAY: Duration = Duration::from_secs(5);
-const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
+const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 struct StagedUpdate {
     manifest: HubManifest,
@@ -66,6 +66,9 @@ fn spawn<T: Send + 'static>(
             let _ = weak.upgrade_in_event_loop(move |ui| done(&ui, result));
         });
     if let Err(e) = spawned {
+        ui.set_restarting(false);
+        ui.set_update_busy(false);
+        set_status(ui, e.to_string().into(), true);
         tracing::error!(%e, "não foi possível criar thread de atualização");
     }
 }
@@ -74,13 +77,13 @@ fn is_idle(ui: &AppWindow) -> bool {
     !ui.get_live() && !ui.get_starting()
 }
 
-fn start_in_tray_flag() -> bool {
-    !with_state(|st| st.window_visible).unwrap_or(true)
-}
-
 fn apply_staged_now(ui: &AppWindow, staged: StagedUpdate) {
     let version = staged.manifest.version.clone();
-    let start_in_tray = start_in_tray_flag();
+    let mode = updater::WindowMode::from_state(
+        with_state(|st| st.window_visible).unwrap_or(true),
+        ui.window().is_minimized(),
+    );
+    ui.set_restarting(true);
     ui.set_update_busy(true);
     set_status(
         ui,
@@ -93,13 +96,14 @@ fn apply_staged_now(ui: &AppWindow, staged: StagedUpdate) {
     let path = staged.path;
     spawn(
         ui,
-        move || updater::apply_and_restart(&path, start_in_tray),
+        move || updater::apply_and_restart(&path, &staged.manifest.sha256, mode),
         move |ui, result| match result {
             Ok(()) => {
                 tracing::info!(%version, "atualização aplicada; reiniciando RdCast");
                 let _ = slint::quit_event_loop();
             }
             Err(e) => {
+                ui.set_restarting(false);
                 ui.set_update_busy(false);
                 tracing::warn!(%e, "falha ao substituir executável na atualização");
                 set_status(ui, SharedString::from(e.to_string()), true);
@@ -109,7 +113,7 @@ fn apply_staged_now(ui: &AppWindow, staged: StagedUpdate) {
 }
 
 /// Se houver atualização já baixada e verificada esperando o fim da live, aplica agora.
-pub fn apply_staged_if_idle(ui: &AppWindow) {
+fn apply_staged_if_idle(ui: &AppWindow) {
     if !is_idle(ui) {
         return;
     }
@@ -179,7 +183,7 @@ fn run_hub_check(ui: &AppWindow, base_url: String, hub_key: String, silent: bool
                                     if let Ok(mut slot) = STAGED_HUB.lock() {
                                         *slot = Some(staged);
                                     }
-                                    ui.set_update_available(true);
+
                                     set_status(
                                         ui,
                                         t(
@@ -213,14 +217,22 @@ fn run_hub_check(ui: &AppWindow, base_url: String, hub_key: String, silent: bool
     );
 }
 
+pub fn check_if_idle(ui: &AppWindow) {
+    if !is_idle(ui) || ui.get_update_busy() {
+        return;
+    }
+    apply_staged_if_idle(ui);
+    if !ui.get_update_busy() && let Some((base, key)) = hub_credentials() {
+        run_hub_check(ui, base, key, true);
+    }
+}
+
 /// Agenda verificação automática silenciosa ao iniciar e periodicamente.
 pub fn start_auto_check(ui: &AppWindow) {
     let weak = ui.as_weak();
     slint::Timer::single_shot(INITIAL_CHECK_DELAY, move || {
         let Some(ui) = weak.upgrade() else { return };
-        if let Some((base, key)) = hub_credentials() {
-            run_hub_check(&ui, base, key, true);
-        }
+        check_if_idle(&ui);
     });
 
     let timer = slint::Timer::default();
@@ -230,12 +242,7 @@ pub fn start_auto_check(ui: &AppWindow) {
         PERIODIC_CHECK_INTERVAL,
         move || {
             let Some(ui) = weak.upgrade() else { return };
-            if !is_idle(&ui) {
-                return;
-            }
-            if let Some((base, key)) = hub_credentials() {
-                run_hub_check(&ui, base, key, true);
-            }
+            check_if_idle(&ui);
         },
     );
     with_state(|st| {
@@ -293,8 +300,7 @@ pub fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     ui.on_install_update(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if let Some(staged) = STAGED_HUB.lock().ok().and_then(|mut s| s.take()) {
-            apply_staged_now(&ui, staged);
+        if !is_idle(&ui) || ui.get_update_busy() {
             return;
         }
         let Some(manifest) = PENDING_LEGACY.lock().ok().and_then(|p| p.clone()) else {

@@ -115,6 +115,7 @@ export component AppWindow inherits Window {
     in property <[string]> encoder-options;
     in-out property <int> encoder-index;
     in-out property <int> stream-room-index;
+    in property <bool> restarting;
     in property <bool> starting;
     in property <string> stream-message;
     in property <bool> stream-message-error;
@@ -239,8 +240,8 @@ export component AppWindow inherits Window {
         triggered => { if !root.sources-loading && !root.scanning { root.scan-sources(); } }
     }
     property <bool> windows;
-    property <bool> ready: room-names.length > 0 && !joining && !sources-loading && !starting;
-    property <bool> locked: live || starting;
+    property <bool> ready: room-names.length > 0 && !joining && !sources-loading && !starting && !restarting;
+    property <bool> locked: live || starting || restarting;
     property <int> preset: custom-height-index == 2 && custom-fps-index == 1 && custom-bitrate == 10000 ? 0 :
         custom-height-index == 2 && custom-fps-index == 1 && custom-bitrate == 16000 ? 1 :
         custom-height-index == 0 && custom-fps-index == 1 && custom-bitrate == 6000 ? 2 :
@@ -411,7 +412,7 @@ export component AppWindow inherits Window {
                 Switch { label: "Fechar para a bandeja"; checked: root.close-to-tray; toggle => { root.close-to-tray = !self.checked; root.settings-changed(); } }
                 HorizontalLayout { spacing: 8px;
                     Btn { label: root.provisioned ? "Reconectar sala" : "Colar link da sala"; enabled: !root.locked && !root.joining; clicked => { root.paste-invite(); } }
-                    Btn { label: root.update-available ? "Atualizar agora" : root.update-busy ? "Atualizando…" : "Atualizar app"; enabled: !root.update-busy && !root.locked; clicked => { if root.update-available { root.install-update(); } else { root.check-updates(); } } }
+                    Btn { label: root.update-available ? "Atualizar agora" : root.update-busy ? "Atualizando…" : "Verificar agora"; enabled: !root.update-busy && !root.locked; clicked => { if root.update-available { root.install-update(); } else { root.check-updates(); } } }
                 }
                 Label { font-size: 13px; color: root.login-error || root.update-error ? #ff8989 : #abaeb4; text: root.login-error ? "Erro ao configurar o Windows" : root.update-status != "" ? root.update-status : root.home-message; wrap: word-wrap; }
                 HorizontalLayout { spacing: 8px;

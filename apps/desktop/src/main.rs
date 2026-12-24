@@ -171,7 +171,8 @@ fn main() -> anyhow::Result<()> {
     let controller = start_controller(&ui, &settings);
     track_window_focus(&ui);
 
-    let start_hidden = settings.start_minimized || std::env::args_os().any(|arg| arg == "--tray");
+    let mode = updater::WindowMode::startup(std::env::args_os().skip(1), settings.start_minimized);
+    let start_hidden = mode == updater::WindowMode::Tray;
     STATE.with(|s| {
         *s.borrow_mut() = Some(UiState {
             settings,
@@ -217,7 +218,7 @@ fn main() -> anyhow::Result<()> {
                 }
             });
         } else {
-            show_window(&ui);
+            show_window_in_state(&ui, mode != updater::WindowMode::Visible);
         }
         #[cfg(feature = "dev-snapshot")]
         dev::schedule(&ui);
@@ -438,15 +439,22 @@ fn create_tray(ui: &AppWindow) -> bool {
 }
 
 fn show_window(ui: &AppWindow) {
+    show_window_in_state(ui, false);
+}
+
+fn show_window_in_state(ui: &AppWindow, minimized: bool) {
+    ui.window().set_minimized(minimized);
     if let Err(e) = ui.show() {
         tracing::error!(%e, "falha ao mostrar a janela");
         return;
     }
     ui.window().with_winit_window(|w| {
-        w.set_minimized(false);
+        w.set_minimized(minimized);
         #[cfg(windows)]
         repaint::round_window(w);
-        w.focus_window();
+        if !minimized {
+            w.focus_window();
+        }
     });
     with_state(|st| st.window_visible = true);
     if !ui.get_live() && !ui.get_starting() {

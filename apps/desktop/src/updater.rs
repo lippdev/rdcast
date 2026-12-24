@@ -1,6 +1,6 @@
 //! Atualizações seguras (S-012).
 //!
-//! Fluxo, sempre iniciado pelo usuário (nenhum serviço em segundo plano):
+//! Fluxo legado do GitHub, iniciado pelo usuário. O Hub privado é automático.
 //! 1. baixa o manifesto JSON e a assinatura Ed25519 destacada (`.sig`, base64);
 //! 2. verifica a assinatura com a chave pública embutida no app;
 //! 3. compara a versão com a instalada;
@@ -383,13 +383,15 @@ pub fn check_hub(base_url: &str, hub_key: &str) -> Result<HubCheckOutcome, Updat
     if manifest.sha256.len() != 64 || !manifest.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(UpdateError::BadManifest("SHA-256 inválido".into()));
     }
-    let current_sha = std::env::current_exe()
-        .ok()
-        .and_then(|p| file_sha256_hex(&p).ok());
+    static CURRENT_SHA: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if CURRENT_SHA.get().is_none() {
+        let exe = std::env::current_exe().map_err(|e| UpdateError::Io(e.to_string()))?;
+        let _ = CURRENT_SHA.set(file_sha256_hex(&exe)?);
+    }
     Ok(evaluate_hub(
         manifest,
         current_version(),
-        current_sha.as_deref(),
+        CURRENT_SHA.get().map(String::as_str),
     ))
 }
 
@@ -484,15 +486,57 @@ pub fn replace_binary(current_exe: &Path, staged: &Path) -> Result<(), UpdateErr
     Ok(())
 }
 
-/// Substitui o executável atual pelo binário já verificado em `staged` e inicia o novo processo.
-pub fn apply_and_restart(staged: &Path, start_in_tray: bool) -> Result<(), UpdateError> {
-    let current = std::env::current_exe().map_err(|e| UpdateError::Io(e.to_string()))?;
-    replace_binary(&current, staged)?;
-    let mut cmd = std::process::Command::new(&current);
-    if start_in_tray {
-        cmd.arg("--tray");
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMode {
+    Visible,
+    Minimized,
+    Tray,
+}
+
+impl WindowMode {
+    pub fn from_state(visible: bool, minimized: bool) -> Self {
+        if !visible {
+            Self::Tray
+        } else if minimized {
+            Self::Minimized
+        } else {
+            Self::Visible
+        }
     }
-    cmd.spawn().map_err(|e| UpdateError::Io(e.to_string()))?;
+
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Visible => "--show-window",
+            Self::Minimized => "--minimized",
+            Self::Tray => "--tray",
+        }
+    }
+
+    pub fn startup(args: impl Iterator<Item = std::ffi::OsString>, tray_default: bool) -> Self {
+        let modes = [Self::Visible, Self::Minimized, Self::Tray];
+        for arg in args {
+            if let Some(mode) = modes.into_iter().find(|mode| arg == mode.flag()) {
+                return mode;
+            }
+        }
+        Self::from_state(!tray_default, false)
+    }
+}
+
+pub fn apply_and_restart(staged: &Path, sha: &str, mode: WindowMode) -> Result<(), UpdateError> {
+    let current = std::env::current_exe().map_err(|e| UpdateError::Io(e.to_string()))?;
+    // The staged file may have waited on disk throughout a stream.
+    if !file_sha256_hex(staged)?.eq_ignore_ascii_case(sha) {
+        return Err(UpdateError::HashMismatch);
+    }
+    replace_binary(&current, staged)?;
+    if let Err(e) = std::process::Command::new(&current).arg(mode.flag()).spawn() {
+        if std::fs::rename(&current, staged).is_ok() {
+            std::fs::rename(old_path_for(&current), &current)
+                .map_err(|restore| UpdateError::Io(format!("{e} / {restore}")))?;
+        }
+        return Err(UpdateError::Io(e.to_string()));
+    }
     Ok(())
 }
 
@@ -500,6 +544,22 @@ pub fn apply_and_restart(staged: &Path, start_in_tray: bool) -> Result<(), Updat
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn restart_preserves_window_despite_startup_preferences() {
+        use WindowMode::*;
+        for (visible, minimized, expected) in [
+            (true, false, Visible), (true, true, Minimized),
+            (false, false, Tray), (false, true, Tray),
+        ] {
+            let mode = WindowMode::from_state(visible, minimized);
+            for default in [true, false] {
+                assert_eq!(WindowMode::startup(std::iter::once(mode.flag().into()), default), expected);
+            }
+        }
+        assert_eq!(WindowMode::startup(std::iter::empty(), true), Tray);
+        assert_eq!(WindowMode::startup(std::iter::empty(), false), Visible);
+    }
 
     fn keypair() -> (SigningKey, String) {
         let signing = SigningKey::from_bytes(&[7u8; 32]);

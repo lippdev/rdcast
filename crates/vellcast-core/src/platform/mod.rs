@@ -588,15 +588,15 @@ impl Pipeline {
         let live = shared.stats.snapshot();
         let signals = Signals {
             queue_bytes: net.queue_bytes,
-            network_dropped: (net.video_dropped + net.loss_reports)
-                .saturating_sub(self.prev_network_dropped),
+            network_dropped: net.video_dropped.saturating_sub(self.prev_network_dropped)
+                + u64::from(net.majority_loss),
             encoder_dropped: live
                 .frames_dropped
                 .saturating_sub(self.prev_encoder_dropped),
-            rtt_ms: (net.last_rtt_us > 0).then(|| net.last_rtt_us as f32 / 1000.0),
+            rtt_ms: (net.relay_media && net.last_rtt_us > 0).then(|| net.last_rtt_us as f32 / 1000.0),
             encode_ms: live.encode_ms_avg,
         };
-        self.prev_network_dropped = net.video_dropped + net.loss_reports;
+        self.prev_network_dropped = net.video_dropped;
         self.prev_encoder_dropped = live.frames_dropped;
         let now_ms = self.started.elapsed().as_millis() as u64;
         let Some(change) = self.adapter.update(now_ms, signals) else {
@@ -631,7 +631,7 @@ impl Pipeline {
             self.last_adapt_warning = Some(Instant::now());
             let message = match change.reason {
                 Reason::NetworkCongestion => format!(
-                    "Rede lenta até o servidor: qualidade reduzida para {} kbps.",
+                    "Congestionamento na transmissão. Bitrate atual de {} kbps.",
                     applied_bitrate
                 ),
                 Reason::EncoderOverload => format!(

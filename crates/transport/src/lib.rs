@@ -10,6 +10,7 @@
 //! As chamadas de envio não bloqueiam e podem vir da thread do encoder.
 
 pub mod queue;
+mod health;
 mod rtc;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -110,7 +111,7 @@ struct Stats {
     messages_sent: AtomicU64,
     bytes_sent: AtomicU64,
     video_dropped: AtomicU64,
-    loss_reports: AtomicU64,
+    viewers: health::Viewers,
     audio_dropped: AtomicU64,
     reconnects: AtomicU64,
     last_rtt_us: AtomicU64,
@@ -121,7 +122,8 @@ pub struct StatsSnapshot {
     pub messages_sent: u64,
     pub bytes_sent: u64,
     pub video_dropped: u64,
-    pub loss_reports: u64,
+    pub majority_loss: bool,
+    pub relay_media: bool,
     pub audio_dropped: u64,
     pub reconnects: u64,
     pub last_rtt_us: u64,
@@ -282,7 +284,8 @@ impl Publisher {
             messages_sent: l(&s.messages_sent),
             bytes_sent: l(&s.bytes_sent),
             video_dropped: l(&s.video_dropped),
-            loss_reports: l(&s.loss_reports),
+            majority_loss: s.viewers.congested(std::time::Instant::now()),
+            relay_media: self.shared.relay_media.load(Ordering::Acquire),
             audio_dropped: l(&s.audio_dropped),
             reconnects: l(&s.reconnects),
             last_rtt_us: l(&s.last_rtt_us),
