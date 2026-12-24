@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, AudioLines, Eye, Maximize, Minus, PictureInPicture2, Radio, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowLeft, AudioLines, ChevronDown, Eye, Maximize, Minus, MonitorUp, PictureInPicture2, Radio, Signal, Volume2, VolumeX, WifiOff, X } from 'lucide-react';
 import '@fontsource/source-sans-3/latin-500.css';
 import '@fontsource/source-sans-3/latin-600.css';
 import '@fontsource/bricolage-grotesque/latin-800.css';
@@ -25,18 +25,24 @@ function Viewer({ config }: { config: Config }) {
   const [volume, setVolume] = useState(.7);
   const [muted, setMuted] = useState(false);
   const [stats, setStats] = useState<TileStats>();
+  const [details, setDetails] = useState(false);
   const [awake, setAwake] = useState(false);
   const timer = useRef<number>(0);
   const drag = useRef<{x: number; y: number} | null>(null);
   const room = rooms.find(r => r.id === roomId) ?? rooms[0];
   const active = room?.streams.find(s => s.id === chosen) ?? room?.streams[0];
   const id = active?.id;
+  const name = active?.sharerName?.trim() || 'Participante';
+  const height = stats?.resolution?.match(/×(\d+)/)?.[1];
+  const quality = height ? height + 'p · ' + Math.round(stats?.decodedFps ?? 0) + ' FPS' : 'Conectando…';
+  const live = active?.state === 'live';
   const wake = useCallback(() => {
     setAwake(true);
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setAwake(false), 1600);
   }, []);
   const toggle = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     send(pip ? 'dock' : 'pip');
     setPip(!pip);
     setAwake(false);
@@ -65,7 +71,7 @@ function Viewer({ config }: { config: Config }) {
   useEffect(() => { if (pip && !active) toggle(); }, [pip, active, toggle]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.repeat || e.target instanceof HTMLSelectElement) return;
+      if (e.repeat || (!pip && e.target instanceof HTMLSelectElement)) return;
       if (e.key === 'Escape') pip ? toggle() : send('back');
       if (e.key.toLowerCase() === 'm') { setMuted(v => !v); wake(); }
       if (e.key.toLowerCase() === 'f' && pip) send('maximize');
@@ -75,7 +81,7 @@ function Viewer({ config }: { config: Config }) {
   }, [pip, toggle, wake]);
 
   return <main className={pip ? 'pip' : ''} onPointerDown={e => {
-    if (e.button !== 0 || (e.target as Element).closest('button,select,input,.edge')) return;
+    if (e.button !== 0 || (e.target as Element).closest('button,select,input,.edge,.room')) return;
     if (pip || (e.target as Element).closest('header')) drag.current = { x: e.clientX, y: e.clientY };
   }} onPointerMove={e => {
     const start = drag.current;
@@ -85,47 +91,79 @@ function Viewer({ config }: { config: Config }) {
     }
   }} onPointerUp={() => drag.current = null} onPointerCancel={() => drag.current = null}>
     <header>
-      <img src="/favicon.png" alt="" draggable={false}/>RdCast
-      <button className="right" title="Minimizar" onClick={() => send('minimize')}><Minus/></button>
-      <button title="Voltar ao RdCast" onClick={() => send('back')}><X/></button>
+      <div className="brand"><img src="/favicon.png" alt="" draggable={false}/><span>RdCast</span></div>
+      <label className="room">
+        <select aria-label="Sala" disabled={!rooms.length} value={room?.id ?? ''} onChange={e => {
+          setRoomId(e.target.value); setChosen(''); setDetails(false); e.currentTarget.blur();
+        }}>
+          {!rooms.length && <option value="">Salas</option>}
+          {rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </select>
+        <ChevronDown/>
+      </label>
+      <button className="right broadcast" title="Voltar para transmitir" onClick={() => send('back')}><MonitorUp/><span>Transmitir</span></button>
+      <button title="Minimizar" onClick={() => send('minimize')}><Minus/></button>
+      <button className="close" title="Fechar player e voltar ao RdCast" onClick={() => send('back')}><X/></button>
     </header>
-    <nav>
-      <strong>Assistir</strong><button onClick={() => send('back')}>Transmitir</button>
-      <select className="right" aria-label="Sala" value={room?.id ?? ''} onChange={e => { setRoomId(e.target.value); setChosen(''); }}>
-        {rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-      </select>
-    </nav>
     {active && room ? <>
       <div className={'player'+(awake ? ' awake' : '')} onPointerMove={wake} onPointerLeave={() => setAwake(false)}
         onDoubleClick={e => {if (!(e.target as Element).closest('button,input')) pip ? send('maximize') : toggle();}}>
         <StreamTile key={room.id + ':' + active.id} hubKey={config.key} roomId={room.id} streamId={active.id}
-          label={active.sharerName || 'Participante'} displayName={config.name || undefined}
+          label={name} displayName={config.name || undefined}
           inGrid={false} audioActive={!muted} audioUnlocked volume={volume}
           onSelect={wake} onSelectAudio={() => setMuted(false)} onStats={(_, s) => setStats(s)}/>
-        <div className="badges"><b>AO VIVO</b><span><Eye/>{active.viewers}</span></div>
+
         <div className="controls">
           <button title={muted || !volume ? 'Ativar som' : 'Silenciar'} onClick={() => {
             if (!volume) {setVolume(.7); setMuted(false);} else setMuted(!muted);
           }}>{muted || !volume ? <VolumeX/> : <Volume2/>}</button>
           <input type="range" aria-label="Volume" value={muted ? 0 : volume} step=".01" min="0" max="1"
             onChange={e => {setMuted(false);setVolume(+e.target.value);}}/>
-          <button title={pip ? 'Maximizar ou restaurar' : 'Destacar live'} onClick={() => pip ? send('maximize') : toggle()}><Maximize/></button>
+          {!pip && <span className="quality">{quality}</span>}
+          <button title={pip ? 'Maximizar ou restaurar' : 'Destacar live'} onClick={() => pip ? send('maximize') : toggle()}>{pip ? <Maximize/> : <PictureInPicture2/>}</button>
           {pip && <button title="Voltar ao player (Esc)" onClick={toggle}><ArrowLeft/></button>}
         </div>
         {pip && ['n','s','e','w','ne','nw','se','sw'].map(d => <div key={d} className={'edge '+d}
           onPointerDown={e => { if (e.button === 0) send(d); }}/>)}
       </div>
-      <div className="heading">Ao vivo na sala<button className="right highlight" onClick={toggle}><PictureInPicture2/>Destacar live</button></div>
-      <div className="list">{room.streams.map(s => <button key={s.id} aria-pressed={s.id === id}
-        onClick={() => setChosen(s.id)}>
-        <span className="avatar">{(s.sharerName || '?')[0]}</span>
-        <span>{s.sharerName || 'Participante'}<small>{s.state === 'paused' ? 'Pausada' :
-          s.id === id && stats?.resolution ? stats.resolution+' · '+Math.round(stats.decodedFps)+' FPS' : 'Ao vivo'}</small></span>
-        {s.id === id ? <AudioLines className="right"/> : <><Eye className="right"/>{s.viewers}</>}
-      </button>)}</div>
-    </> : <div className="empty"><Radio/>{error ? 'Sem conexão. Tentando novamente…' :
-      room ? 'Ninguém ao vivo nesta sala' : 'Conectando à sala…'}
-      <button className="highlight" onClick={() => send('back')}>Voltar para transmitir</button></div>}
+      <div className="panel">
+        <div className="heading">
+          <span className="avatar" aria-hidden="true">{name[0].toUpperCase()}</span>
+          <div className="identity">
+            <h1 title={name}>{name}</h1>
+            <div className="meta">
+              <span className={live ? 'live' : ''}>{live ? 'Ao vivo' : 'Pausada'}</span>
+              <Eye/><span>{active.viewers}<span className="people"> assistindo</span></span>
+            </div>
+          </div>
+          <button className="right highlight" title="Destacar live" onClick={toggle}><PictureInPicture2/><span>Destacar live</span></button>
+        </div>
+        <button className="summary" aria-expanded={details} onClick={() => setDetails(!details)}>
+          <Signal/><span>{error ? 'Reconectando à sala…' : live ? quality : 'Transmissão pausada'}</span>
+          <span className="right">Estatísticas</span><ChevronDown/>
+        </button>
+        {details && <dl>
+          <div><dt>Bitrate</dt><dd>{stats ? (stats.bitrateKbps/1000).toFixed(1).replace('.', ',')+' Mbps' : '—'}</dd></div>
+          <div><dt>RTT</dt><dd>{stats?.rttMs != null ? Math.round(stats.rttMs)+' ms' : '—'}</dd></div>
+          <div><dt>Descartes</dt><dd>{stats?.dropped ?? '—'}</dd></div>
+        </dl>}
+        {room.streams.length > 1 && <section>
+          <h2>Lives na sala <span>{room.streams.length}</span></h2>
+          <div className="list">{room.streams.map(s => <button key={s.id} aria-pressed={s.id === id}
+            title={s.sharerName || 'Participante'} onClick={() => setChosen(s.id)}>
+            <span className="avatar">{(s.sharerName?.trim() || '?')[0].toUpperCase()}</span>
+            <span className="label">{s.sharerName || 'Participante'}</span>
+            {s.id === id ? <AudioLines className="right"/> : s.state === 'paused' ? <small>Pausa</small> :
+              <small className="right"><Eye/>{s.viewers}</small>}
+          </button>)}</div>
+        </section>}
+      </div>
+    </> : <div className="empty">
+      <div className="symbol">{error ? <WifiOff/> : <Radio/>}</div>
+      <h1>{error ? 'Sem conexão' : room ? 'Ninguém ao vivo' : 'Conectando à sala…'}</h1>
+      <p>{error ? 'Tentando reconectar automaticamente…' : room ? 'Quando alguém transmitir nesta sala, a live aparecerá aqui.' : ''}</p>
+      <button className="highlight" onClick={() => send('back')}><MonitorUp/>Voltar para transmitir</button>
+    </div>}
   </main>;
 }
 const root = createRoot(document.getElementById('root')!);
