@@ -745,3 +745,12 @@ msgstr "Transmitir tela"
 
 msgid "Paste the private link on the home screen to load your rooms."
 msgstr "Cole o link privado na tela inicial para carregar suas salas."
+
+msgid "Tray"
+msgstr "Bandeja"
+
+msgid "Your nickname"
+msgstr "Seu apelido"
+
+msgid "Private link"
+msgstr "Link privado"

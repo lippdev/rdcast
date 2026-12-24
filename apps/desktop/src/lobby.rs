@@ -154,42 +154,52 @@ fn join_from_link(ui: &AppWindow, input: &str) {
             return;
         };
         if !base.starts_with("https://") || key.len() < 16 || !relay_api::is_safe_id(key) {
-            set_home_message(ui, &t("Link privado inválido.", "Invalid private link."), true);
+            set_home_message(
+                ui,
+                &t("Link privado inválido.", "Invalid private link."),
+                true,
+            );
             return;
         }
         let key = key.to_owned();
         let endpoint = base.clone();
         let access = key.clone();
         ui.set_joining(true);
-        background(ui, move || relay_api::hub_rooms(&endpoint, &access), move |ui, result| {
-            ui.set_joining(false);
-            match result {
-                Ok(rooms) => {
-                    with_state(|st| {
-                        st.rooms.rooms.retain(|r| r.relay != base || !r.id.starts_with("hub."));
-                        for room in rooms.into_iter().rev() {
-                            st.rooms.add(SavedRoom {
-                                id: room.id,
-                                name: room.name,
-                                relay: base.clone(),
-                                viewer_token: key.clone(),
-                                joined: true,
-                                created_at: actions::now_unix(),
-                                expires_at: u64::MAX,
-                                ..SavedRoom::default()
-                            });
-                        }
-                    });
-                    actions::save_rooms();
-                    actions::refresh_rooms_ui(ui);
-                    ui.set_join_link(SharedString::new());
-                    set_home_message(ui, "", false);
-                    ui.set_stream_room_index(0);
-                    open_room(ui, 0);
+        background(
+            ui,
+            move || relay_api::hub_rooms(&endpoint, &access),
+            move |ui, result| {
+                ui.set_joining(false);
+                match result {
+                    Ok(rooms) => {
+                        with_state(|st| {
+                            st.rooms
+                                .rooms
+                                .retain(|r| r.relay != base || !r.id.starts_with("hub."));
+                            for room in rooms.into_iter().rev() {
+                                st.rooms.add(SavedRoom {
+                                    id: room.id,
+                                    name: room.name,
+                                    relay: base.clone(),
+                                    viewer_token: key.clone(),
+                                    joined: true,
+                                    created_at: actions::now_unix(),
+                                    expires_at: u64::MAX,
+                                    ..SavedRoom::default()
+                                });
+                            }
+                        });
+                        actions::save_rooms();
+                        actions::refresh_rooms_ui(ui);
+                        ui.set_join_link(SharedString::new());
+                        set_home_message(ui, "", false);
+                        ui.set_stream_room_index(0);
+                        open_room(ui, 0);
+                    }
+                    Err(e) => set_home_message(ui, &join_error_message(&e), true),
                 }
-                Err(e) => set_home_message(ui, &join_error_message(&e), true),
-            }
-        });
+            },
+        );
         return;
     }
     let link = match relay_api::parse_invite_link(input) {
@@ -442,7 +452,8 @@ fn share_screen(ui: &AppWindow, index: i32) {
         return;
     }
     ui.set_stream_room_index(index);
-    let someone = !room.id.starts_with("hub.") && ui.get_room_share_active() && !ui.get_room_share_mine();
+    let someone =
+        !room.id.starts_with("hub.") && ui.get_room_share_active() && !ui.get_room_share_mine();
     let msg = match (someone, en()) {
         (true, false) => format!(
             "Escolha o que compartilhar e toque em Iniciar transmissão. Na sala “{}”, a vez passa para você e quem compartilha agora é avisado.",

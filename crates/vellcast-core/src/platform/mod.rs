@@ -240,7 +240,9 @@ fn open_gpu(config: &SessionConfig, shared: &Arc<Shared>, out_w: u32, out_h: u32
             keyframe_interval_s: KEYFRAME_INTERVAL_S,
             preferred: match &config.encoder {
                 EncoderPreference::Auto | EncoderPreference::HardwareOnly => None,
-                EncoderPreference::Named(n) | EncoderPreference::HardwareNamed(n) => Some(n.clone()),
+                EncoderPreference::Named(n) | EncoderPreference::HardwareNamed(n) => {
+                    Some(n.clone())
+                }
             },
         },
     )
@@ -248,7 +250,8 @@ fn open_gpu(config: &SessionConfig, shared: &Arc<Shared>, out_w: u32, out_h: u32
     if matches!(
         &config.encoder,
         EncoderPreference::HardwareOnly | EncoderPreference::HardwareNamed(_)
-    ) && !encoder.descriptor().hardware {
+    ) && !encoder.descriptor().hardware
+    {
         return Err(CoreError::Encoder(
             "GPU H.264 indisponível. Verifique o driver ou escolha um encoder de software.".into(),
         ));

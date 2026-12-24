@@ -20,28 +20,47 @@ export struct RoomItem { name: string, detail: string, live: bool, joined: bool 
 
 export component HomePage inherits VerticalLayout {
     in property <string> display-name;
-    in property <[string]> gamepads;
+    in property <string> room-name;
+    in property <string> quality;
+    private property <bool> show-link;
+    callback name-edited(string);
+    callback edit-name(string);
     in property <bool> live;
     in property <int> room-count;
     callback navigate(int);
     // Entrada em salas (issue #4): criar ou entrar com um link de convite.
     in-out property <string> join-link;
     in property <bool> joining;
-    in property <bool> rooms-busy;
     in property <string> message;
     in property <bool> message-error;
     in property <int> refocus-token;
-    callback create-room;
     callback join-room(string);
     callback paste-invite;
     callback request-virtual-keyboard(string);
     spacing: Theme.sp-4;
 
-    PageTitle {
-        title: root.display-name == "" ? "RdCast" : @tr("Welcome, {}", root.display-name);
+    Image {
+        source: @image-url("../../discord-activity/public/rdcast-logo.png");
+        image-fit: contain;
+        height: 88px;
+    }
+    Text {
+        text: root.room-name == "" ? @tr("Join with a link") : root.room-name;
+        horizontal-alignment: center;
+        color: Theme.text-primary;
+        font-weight: 700;
+        font-size: 28px;
+        overflow: elide;
+    }
+    if !root.live && root.room-count > 0: Text {
+        text: root.quality;
+        color: Theme.text-secondary;
+        horizontal-alignment: center;
+        font-size: Theme.fs-body;
+        wrap: word-wrap;
     }
     if !root.live && root.room-count > 0: HorizontalLayout {
-        alignment: start;
+        alignment: center;
         spacing: Theme.sp-3;
         VButton { text: @tr("Share screen"); primary: true; clicked => { root.navigate(1); } }
         VButton { text: @tr("My rooms"); clicked => { root.navigate(2); } }
@@ -57,18 +76,33 @@ export component HomePage inherits VerticalLayout {
         }
     }
 
-    Card {
-        title: @tr("Private rooms");
+    if !root.live: VerticalLayout {
+        spacing: Theme.sp-3;
         VTextField {
-            label: @tr("Join with a link");
+            label: @tr("Display name");
+            placeholder: @tr("Your nickname");
+            text: root.display-name;
+            edited(value) => { root.name-edited(value); }
+            request-virtual-keyboard(value) => { root.edit-name(value); }
+        }
+        if root.room-count > 0 && !root.show-link: HorizontalLayout {
+            alignment: center;
+            VButton {
+                text: @tr("Join with a link");
+                clicked => { root.show-link = true; }
+            }
+        }
+        if root.room-count == 0 || root.show-link: VTextField {
+            label: @tr("Private link");
+            secret: true;
             placeholder: @tr("Paste your private RdCast link");
             text: root.join-link;
             refocus-token: root.refocus-token;
             request-virtual-keyboard(t) => { root.request-virtual-keyboard(t); }
             edited(t) => { root.join-link = t; }
         }
-        HorizontalLayout {
-            alignment: start;
+        if root.room-count == 0 || root.show-link: HorizontalLayout {
+            alignment: center;
             spacing: Theme.sp-2;
             VButton {
                 text: root.joining ? @tr("Joining…") : @tr("Join room");
@@ -78,6 +112,7 @@ export component HomePage inherits VerticalLayout {
             }
             VButton {
                 text: @tr("Paste link");
+                primary: root.room-count == 0 && root.join-link == "";
                 enabled: !root.joining;
                 clicked => { root.paste-invite(); }
             }
@@ -85,11 +120,6 @@ export component HomePage inherits VerticalLayout {
         StatusLine { text: root.message; error: root.message-error; }
     }
 
-    HorizontalLayout {
-        alignment: start;
-        spacing: Theme.sp-2;
-        VButton { text: @tr("Settings"); clicked => { root.navigate(4); } }
-    }
 }
 
 export component StreamPage inherits VerticalLayout {

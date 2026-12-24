@@ -318,11 +318,15 @@ fn wire_callbacks(ui: &AppWindow) {
     ui.on_change_login(move |enabled| {
         if let Some(ui) = weak.upgrade() {
             ui.set_login_busy(true);
-            actions::background(&ui, move || startup::set(enabled), move |ui, result| {
-                ui.set_login_busy(false);
-                ui.set_login_error(result.is_err());
-                ui.set_login_enabled(if result.is_ok() { enabled } else { !enabled });
-            });
+            actions::background(
+                &ui,
+                move || startup::set(enabled),
+                move |ui, result| {
+                    ui.set_login_busy(false);
+                    ui.set_login_error(result.is_err());
+                    ui.set_login_enabled(if result.is_ok() { enabled } else { !enabled });
+                },
+            );
         }
     });
 

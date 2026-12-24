@@ -12,7 +12,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - run: cargo build --release --locked -p vellcast-desktop
+      - name: Build native Windows executable
+        shell: pwsh
+        run: |
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $rc = Get-ChildItem "$sdk/*/x64/rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          '1 ICON "apps/discord-activity/public/favicon.ico"' | Set-Content RdCast.rc -Encoding ascii
+          & $rc.FullName /nologo /fo RdCast.res RdCast.rc
+          if ($LASTEXITCODE) { throw 'Resource compilation failed' }
+          cargo rustc --release --locked -p vellcast-desktop --bin vellcast-desktop -- -C "link-arg=$PWD/RdCast.res"
       - name: Verify startup and measure idle process
         shell: pwsh
         run: |

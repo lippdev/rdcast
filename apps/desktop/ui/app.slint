@@ -82,6 +82,8 @@ component MenuEntry inherits Rectangle {
     ta := TouchArea { clicked => { root.activated(); } }
     Text {
         x: Theme.sp-4;
+        width: parent.width - 2 * Theme.sp-4;
+        overflow: elide;
         text: root.label;
         color: root.selected ? Theme.on-accent : Theme.text-primary;
         font-size: Theme.fs-body-strong;
@@ -352,7 +354,7 @@ export component AppWindow inherits Window {
                 Rectangle { }
                 if root.tray-available: NavItem {
                     icon: @image-url("icons/cast.svg");
-                    label: @tr("Minimize to tray");
+                    label: @tr("Tray");
                     activated => { root.minimize-to-tray(); }
                 }
             }
@@ -361,19 +363,13 @@ export component AppWindow inherits Window {
         // Lista de salas (recolhe abaixo de 1200 px, UX_GUIDELINES §6).
         // `rooms-collapsed` vem do Rust no redimensionamento, para não criar
         // laço entre a largura da janela e o layout.
-        if !root.rooms-collapsed: Rectangle {
+        if !root.rooms-collapsed && root.rooms.length > 0: Rectangle {
             width: 240px;
             background: Theme.bg-1;
             VerticalLayout {
                 padding: Theme.sp-4;
                 spacing: Theme.sp-2;
                 Text { text: @tr("ROOMS"); color: Theme.text-secondary; font-size: Theme.fs-caption; font-weight: 600; }
-                if root.rooms.length == 0: Text {
-                    text: @tr("No rooms yet. Create one in Rooms.");
-                    color: Theme.text-secondary;
-                    font-size: Theme.fs-caption;
-                    wrap: word-wrap;
-                }
                 for room[i] in root.rooms: MenuEntry {
                     label: room.name;
                     selected: root.rooms-index == i;
@@ -398,23 +394,31 @@ export component AppWindow inherits Window {
                     content := VerticalLayout {
                         width: flick.width;
                         padding: Theme.sp-8;
-                        alignment: start;
-                        if root.current-page == 0: HomePage {
-                            display-name: root.display-name;
-                            gamepads: root.gamepads;
-                            live: root.live;
-                            room-count: root.rooms.length;
-                            navigate(i) => { root.navigate(i); }
-                            join-link <=> root.join-link;
-                            joining: root.joining;
-                            rooms-busy: root.rooms-busy;
-                            message: root.home-message;
-                            message-error: root.home-message-error;
-                            refocus-token: root.refocus-token;
-                            create-room => { root.create-room-from-home(); }
-                            join-room(link) => { root.join-room(link); }
-                            paste-invite => { root.paste-invite(); }
-                            request-virtual-keyboard(t) => { root.open-keyboard-for(5, t); }
+                        alignment: root.current-page == 0 ? center : start;
+                        if root.current-page == 0: HorizontalLayout {
+                            alignment: center;
+                            HomePage {
+                                width: 510px;
+                                display-name: root.display-name;
+                                room-name: root.stream-room-index >= 0 && root.stream-room-index < root.rooms.length ? root.rooms[root.stream-room-index].name : "";
+                                quality: root.quality-summary;
+                                name-edited(value) => {
+                                    root.display-name = value;
+                                    root.settings-changed();
+                                }
+                                edit-name(value) => { root.open-keyboard-for(0, value); }
+                                live: root.live;
+                                room-count: root.rooms.length;
+                                navigate(i) => { root.navigate(i); }
+                                join-link <=> root.join-link;
+                                joining: root.joining;
+                                message: root.home-message;
+                                message-error: root.home-message-error;
+                                refocus-token: root.refocus-token;
+                                join-room(link) => { root.join-room(link); }
+                                paste-invite => { root.paste-invite(); }
+                                request-virtual-keyboard(t) => { root.open-keyboard-for(5, t); }
+                            }
                         }
                         if root.current-page == 1: StreamPage {
                             sources: root.sources;
