@@ -13,5 +13,5 @@ export default defineConfig({
       '/ws': { target: server, ws: true },
     },
   },
-  build: { target: 'es2022', sourcemap: true },
+  build: { target: 'es2022', sourcemap: true, rolldownOptions: { input: ['index.html', 'viewer.html'] } },
 });
