@@ -74,7 +74,7 @@ fn spawn<T: Send + 'static>(
 }
 
 fn is_idle(ui: &AppWindow) -> bool {
-    !ui.get_live() && !ui.get_starting()
+    !ui.get_live() && !ui.get_starting() && !ui.get_watching()
 }
 
 fn apply_staged_now(ui: &AppWindow, staged: StagedUpdate) {

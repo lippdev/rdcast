@@ -487,6 +487,15 @@ fn share_screen(ui: &AppWindow, index: i32) {
 fn watch_room(ui: &AppWindow, index: i32) {
     let Some(room) = room_at(index) else { return };
     if room.joined && room.id.starts_with("hub.") {
+        #[cfg(windows)]
+        if ui.get_provisioned() && room.relay.trim_end_matches('/') == crate::settings::DEFAULT_RELAY_URL {
+            if let Err(e) = crate::viewer::open(ui, Some(&room)) {
+                tracing::warn!(%e, "falha ao abrir player");
+                ui.set_stream_message_error(true);
+                ui.set_stream_message("Não foi possível abrir o player. Verifique o WebView2 do Windows.".into());
+            }
+            return;
+        }
         let link = format!("{}/#chave={}", room.relay, room.viewer_token);
         open_watch_link(ui, &room.relay, &link);
         return;

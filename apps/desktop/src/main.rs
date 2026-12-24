@@ -27,6 +27,8 @@ mod titlebar;
 mod tray;
 mod update_ui;
 mod updater;
+#[cfg(windows)]
+mod viewer;
 
 #[cfg(feature = "dev-snapshot")]
 mod dev;
@@ -54,6 +56,7 @@ use ui::{AppWindow, InputState, NavAction, TextOps};
 
 /// Licenças exibidas na tela Sobre (inventário completo em docs/LICENSING.md).
 const LICENSES: &[&str] = &[
+    "Wry — Apache-2.0 / MIT",
     "Slint 1.18 — Slint Royalty-free License 2.0",
     "GilRs 0.11 — Apache-2.0 / MIT",
     "tray-icon 0.24 — MIT / Apache-2.0",
@@ -220,12 +223,20 @@ fn main() -> anyhow::Result<()> {
         } else {
             show_window_in_state(&ui, mode != updater::WindowMode::Visible);
         }
+        #[cfg(windows)]
+        if !private && std::env::args_os().any(|a| a == "--viewer-smoke") {
+            if let Err(e) = viewer::open(&ui, None) {
+                tracing::error!(%e, "viewer smoke failed");
+            }
+        }
         #[cfg(feature = "dev-snapshot")]
         dev::schedule(&ui);
     })?;
 
     // Continua rodando com a janela oculta na bandeja.
     slint::run_event_loop_until_quit()?;
+    #[cfg(windows)]
+    viewer::shutdown();
     // Encerra a transmissão (se houver) antes de sair: o motor para a sessão no Drop.
     STATE.with(|s| drop(s.borrow_mut().take()));
     // Desliga o servidor local, se o app o iniciou.
@@ -439,6 +450,8 @@ fn create_tray(ui: &AppWindow) -> bool {
 }
 
 fn show_window(ui: &AppWindow) {
+    #[cfg(windows)]
+    if viewer::focus() { return; }
     show_window_in_state(ui, false);
 }
 

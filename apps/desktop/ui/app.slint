@@ -263,6 +263,7 @@ export component AppWindow inherits Window {
         }
     }
     in property <string> copy-status;
+    in property <bool> watching;
     callback drag-title(bool);
     callback minimize-window;
     Rectangle {
@@ -272,13 +273,17 @@ export component AppWindow inherits Window {
         Image { x: 16px; width: 24px; height: 24px; source: root.icon; }
         Label { x: 48px; text: "RdCast"; font-family: "Bricolage Grotesque 96pt ExtraBold"; font-weight: 700; font-size: 18px; }
         TouchArea {
-            x: 0; width: 354px; height: parent.height;
+            x: 0; width: 239px; height: parent.height;
             pointer-event(e) => {
                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                     root.drag-title(true);
                 }
             }
             moved => { if self.pressed { root.drag-title(false); } }
+        }
+        if root.provisioned : Btn { x: 246px; y: 9px; width: 104px; height: 32px; selected: true; label: "Assistir";
+            enabled: root.room-names.length > 0 && !root.joining && !root.restarting && !root.starting && !root.watching && root.modal == 0;
+            clicked => { root.watch-room(root.stream-room-index); }
         }
         Tool { x: 360px; glyph: @image-url("icons/prefs.svg"); clicked => { root.open-menu(); } }
         Tool { x: 401px; glyph: @image-url("icons/mini.svg"); clicked => { root.minimize-window(); } }
@@ -423,4 +428,15 @@ export component AppWindow inherits Window {
         }
     }
     in property <int> monitor-count;
+}
+
+export component ViewerWindow inherits Window {
+    title: "RdCast · Assistir";
+    icon: @image-url("../../discord-activity/public/favicon.png");
+    no-frame: true;
+    background: #141618;
+    min-width: 240px;
+    min-height: 135px;
+    preferred-width: 490px;
+    preferred-height: 570px;
 }

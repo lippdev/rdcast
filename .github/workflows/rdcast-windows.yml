@@ -97,6 +97,15 @@ jobs:
           } finally {
             if (!$tray.HasExited) { $tray.Kill() }
           }
+          $player = Start-Process .\RdCast.exe -ArgumentList '--viewer-smoke' -PassThru
+          try {
+            Start-Sleep 13
+            $player.Refresh()
+            Get-Content $log.FullName | Select-Object -Last 12
+            if ($player.HasExited -or !$player.Responding -or !(Select-String -Path $log.FullName -SimpleMatch 'viewer pip roundtrip ok')) { throw 'WebView2 player smoke failed' }
+          } finally {
+            if (!$player.HasExited) { $player.Kill() }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: RdCast-Windows-x64
