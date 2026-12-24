@@ -171,7 +171,8 @@ fn join_from_link(ui: &AppWindow, input: &str) {
             move |ui, result| {
                 ui.set_joining(false);
                 match result {
-                    Ok(rooms) => {
+                    Ok(mut rooms) => {
+                        rooms.sort_by_key(|r| !r.name.eq_ignore_ascii_case("Sala Principal"));
                         with_state(|st| {
                             st.rooms
                                 .rooms
@@ -194,7 +195,7 @@ fn join_from_link(ui: &AppWindow, input: &str) {
                         ui.set_join_link(SharedString::new());
                         set_home_message(ui, "", false);
                         ui.set_stream_room_index(0);
-                        open_room(ui, 0);
+                        ui.set_rooms_index(0);
                     }
                     Err(e) => set_home_message(ui, &join_error_message(&e), true),
                 }

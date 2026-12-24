@@ -94,6 +94,26 @@ pub fn init(ui: &AppWindow) {
 
 fn wire(ui: &AppWindow) {
     let w = ui.as_weak();
+    ui.on_preview_sources(move || {
+        if let Some(ui) = w.upgrade()
+            && !ui.get_sources_loading()
+        {
+            refresh_sources(&ui);
+        }
+    });
+    let w = ui.as_weak();
+    ui.on_choose_source(move |i| {
+        if let Some(ui) = w.upgrade()
+            && !ui.get_sources_loading()
+            && i >= 0
+        {
+            if ui.get_live() {
+                crate::live_controls::switch_to(&ui, i);
+            }
+            ui.set_selected_source(i);
+        }
+    });
+    let w = ui.as_weak();
     ui.on_refresh_sources(move || {
         if let Some(ui) = w.upgrade() {
             refresh_sources(&ui);
@@ -195,6 +215,7 @@ pub fn apply_stream_prefs(ui: &AppWindow) {
     );
     ui.set_custom_bitrate(p.custom_bitrate_kbps as f32);
     ui.set_audio_index(i32::from(p.audio));
+    ui.set_adaptive(p.adaptive);
     update_quality_summary(ui);
 }
 
@@ -219,6 +240,7 @@ pub fn stream_prefs_from_ui(
         custom_height: CUSTOM_HEIGHTS[ui.get_custom_height_index().clamp(0, 2) as usize],
         custom_fps: CUSTOM_FPS[ui.get_custom_fps_index().clamp(0, 1) as usize],
         custom_bitrate_kbps: ui.get_custom_bitrate().round().max(0.0) as u32,
+        adaptive: ui.get_adaptive(),
         audio: ui.get_audio_index().clamp(0, 2) as u8,
         encoder,
     }
@@ -311,20 +333,27 @@ fn set_sources(ui: &AppWindow, result: Result<Vec<SourceInfo>, String>) {
             Vec::new()
         }
     };
-    // Jogos prováveis primeiro, depois janelas, depois monitores (S-003).
     list.sort_by_key(|s| {
         (
+            s.kind != SourceKind::Monitor,
+            !crate::preview::primary(s),
             !s.likely_game,
-            s.kind == SourceKind::Monitor,
             s.title.to_lowercase(),
         )
     });
+    let count = list
+        .iter()
+        .take_while(|s| s.kind == SourceKind::Monitor)
+        .count();
+    ui.set_monitor_count(count as i32);
     let items: Vec<SourceItem> = list
         .iter()
         .map(|s| SourceItem {
             title: s.title.clone().into(),
             detail: source_detail(s).into(),
             game: s.likely_game,
+            monitor: s.kind == SourceKind::Monitor,
+            preview: Default::default(),
         })
         .collect();
     if items.is_empty() && ui.get_sources_message().is_empty() {
@@ -335,9 +364,19 @@ fn set_sources(ui: &AppWindow, result: Result<Vec<SourceInfo>, String>) {
     }
     let selected = previous
         .and_then(|id| list.iter().position(|s| s.id == id))
-        .map_or(-1, |i| i as i32);
+        .map_or(
+            if previous.is_none() && count > 0 {
+                0
+            } else {
+                -1
+            },
+            |i| i as i32,
+        );
     ui.set_sources(ModelRc::new(VecModel::from(items)));
     ui.set_selected_source(selected);
+    if ui.get_modal() == 1 {
+        crate::preview::load(ui, list.clone());
+    }
     with_state(|st| st.sources = list);
     crate::live_controls::sources_updated(ui);
 }
@@ -585,7 +624,9 @@ fn start_stream(ui: &AppWindow) {
     let adaptation = prefs.adaptation();
     let (token_room, sharer) = (
         room.clone(),
-        with_state(|st| st.settings.display_name.clone()).unwrap_or_default(),
+        with_state(|st| st.settings.display_name.clone())
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "Jogador".into()),
     );
     background(
         ui,

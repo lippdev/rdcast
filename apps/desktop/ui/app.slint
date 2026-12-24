@@ -1,109 +1,53 @@
-// Janela principal: barra lateral, lista de salas, área central e barra de status.
-
-import { Theme, InputState, NavAction, TextOps } from "theme.slint";
-import { FocusRing, VButton, LiveBadge } from "widgets.slint";
-import { VirtualKeyboard } from "keyboard.slint";
-import { HomePage, StreamPage, RoomsPage, LivePage, SettingsPage, AboutPage, SourceItem, RoomItem } from "pages.slint";
-
-export { InputState, NavAction, TextOps, SourceItem, RoomItem }
+import { InputState, NavAction, TextOps } from "theme.slint";
+import { ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import "fonts/source-sans-3.ttf";
+import "fonts/bricolage-grotesque.ttf";
+import "fonts/jetbrains-mono.ttf";
+export { InputState, NavAction, TextOps }
 export { LiveControlsState, LiveSourceItem } from "live_controls.slint";
+export struct RoomItem { name: string, detail: string, live: bool, joined: bool }
+export struct SourceItem { title: string, detail: string, game: bool, monitor: bool, preview: image }
 
-component NavItem inherits Rectangle {
-    in property <image> icon;
-    in property <string> label;
-    in property <bool> selected;
-    in property <int> focus-token;
-    callback activated;
-
-    height: 56px;
-    border-radius: Theme.radius;
-    background: root.selected ? Theme.bg-3 : (ta.has-hover ? Theme.bg-2 : transparent);
-    accessible-role: tab;
-    accessible-label: root.label;
-    accessible-item-selected: root.selected;
-    accessible-action-default => { root.activated(); }
-
-    // A janela incrementa o token ao trocar de seção pelo controle;
-    // o item selecionado assume o foco.
-    changed focus-token => {
-        if (root.selected) { fs.focus(); }
-    }
-
-    fs := FocusScope {
-        key-pressed(event) => {
-            if (event.text == Key.Return || event.text == " ") {
-                root.activated();
-                return accept;
-            }
-            reject
-        }
-    }
-    ta := TouchArea {
-        clicked => {
-            fs.focus();
-            root.activated();
-        }
-    }
-    Rectangle {
-        x: 0;
-        width: 3px;
-        height: root.selected ? 24px : 0;
-        y: (parent.height - self.height) / 2;
-        background: Theme.accent;
-        border-radius: 2px;
-    }
-    VerticalLayout {
-        alignment: center;
-        spacing: 2px;
-        Image {
-            source: root.icon;
-            height: 22px;
-            colorize: root.selected ? Theme.accent : Theme.text-secondary;
-            image-fit: contain;
-        }
-        Text {
-            text: root.label;
-            color: root.selected ? Theme.text-primary : Theme.text-secondary;
-            font-size: 11px;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-    }
-    FocusRing { visible-ring: fs.has-focus; }
+component Label inherits Text {
+ color: #f5f4f1; font-size: 16px; vertical-alignment: center; overflow: elide;
 }
-
-component MenuEntry inherits Rectangle {
-    in property <string> label;
-    in property <bool> selected;
-    callback activated;
-    height: 44px;
-    border-radius: Theme.radius-sm;
-    background: root.selected ? Theme.accent : (ta.has-hover ? Theme.bg-hover : transparent);
-    ta := TouchArea { clicked => { root.activated(); } }
-    Text {
-        x: Theme.sp-4;
-        width: parent.width - 2 * Theme.sp-4;
-        overflow: elide;
-        text: root.label;
-        color: root.selected ? Theme.on-accent : Theme.text-primary;
-        font-size: Theme.fs-body-strong;
-        vertical-alignment: center;
-    }
-    FocusRing { visible-ring: root.selected; radius: Theme.radius-sm; }
+component Btn inherits Rectangle {
+ in property <string> label;
+ in property <bool> selected;
+ in property <bool> primary;
+ in property <bool> stop;
+ in property <bool> enabled: true;
+ callback clicked;
+ height: 36px; border-radius: 8px;
+ background: stop ? #fa6464 : primary ? (hit.has-hover ? #ffda44 : #facc15) : selected ? #39321a : hit.has-hover ? #303238 : #212326;
+ border-width: selected ? 1px : 0px; border-color: #806a19;
+ opacity: !enabled ? 0.5 : hit.pressed ? 0.74 : 1;
+ animate background { duration: 180ms; easing: ease-out; }
+ animate opacity { duration: 90ms; }
+ Label { text: root.label; horizontal-alignment: center; color: root.primary ? #111 : root.selected ? #facc15 : #f5f4f1; font-size: root.primary ? 18px : 15px; }
+ hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
-
+component Switch inherits Rectangle {
+ in property <string> label;
+ in property <bool> checked;
+ callback toggle;
+ height: 34px;
+ Label { text: root.label; }
+ Rectangle {
+  x: parent.width - 36px; y: 7px; width: 36px; height: 20px; border-radius: 10px;
+  background: root.checked ? #facc15 : #454850;
+  animate background { duration: 160ms; }
+  Rectangle { x: root.checked ? 19px : 3px; y: 3px; width: 14px; height: 14px; border-radius: 7px; background: root.checked ? #141618 : white; animate x { duration: 165ms; easing: ease-out; } }
+ }
+ TouchArea { mouse-cursor: pointer; clicked => { root.toggle(); } }
+}
 export component AppWindow inherits Window {
-    title: "RdCast";
-    icon: @image-url("../../discord-activity/public/favicon.png");
-    min-width: 960px;
-    min-height: 600px;
-    preferred-width: 1240px;
-    preferred-height: 720px;
-    // Alternar `repaint-toggle` força o renderer a redesenhar a janela inteira:
-    // o gradiente de uma cor só tem os mesmos pixels da cor sólida (issue #6).
+ title: "RdCast";
+ icon: @image-url("../../discord-activity/public/favicon.png");
+ width: 490px; height: 604px; background: root.repaint-toggle ? @linear-gradient(0deg, #141618 0%, #141618 100%) : #141618;
+ default-font-family: "Source Sans 3";
     in property <bool> repaint-toggle;
-    background: root.repaint-toggle ? @linear-gradient(0deg, Theme.bg-0 0%, Theme.bg-0 100%) : Theme.bg-0;
-    default-font-size: Theme.fs-body;
+    default-font-size: 16px;
 
     in-out property <int> current-page: 0;
     in property <int> nav-focus-token;
@@ -227,402 +171,171 @@ export component AppWindow inherits Window {
     callback stop-share;
     callback watch-room(int);
     callback leave-room(int);
-
-    // Campo que o teclado virtual está editando: 0 nome, 1 servidor, 2 chave, 3 nome da sala, 4 endereço público, 5 link de convite.
-    property <int> keyboard-target: 0;
-
-    property <[{icon: image, label: string}]> nav-items: [
-        { icon: @image-url("icons/house.svg"), label: @tr("Home") },
-        { icon: @image-url("icons/cast.svg"), label: @tr("Stream") },
-        { icon: @image-url("icons/users.svg"), label: @tr("Rooms") },
-        { icon: @image-url("icons/radio.svg"), label: @tr("Live") },
-        { icon: @image-url("icons/settings.svg"), label: @tr("Settings") },
-        { icon: @image-url("icons/info.svg"), label: @tr("About") },
-    ];
-    out property <int> page-count: self.nav-items.length;
-
-    property <[string]> menu-items: [@tr("Home"), @tr("Settings"), @tr("Minimize to tray"), @tr("Quit RdCast")];
-
     callback prepare-sources;
-    changed current-page => {
-        root.scroll-y = 0;
-        if (root.current-page == 1 && !root.live) { root.prepare-sources(); }
-    }
-
-    public function open-menu() {
-        root.menu-index = 0;
-        root.modal = 2;
-        menu-fs.focus();
-    }
-
-    // Abre o teclado virtual para o nome de exibição (atalho usado em testes).
-    public function open-keyboard() {
-        root.open-keyboard-for(0, root.display-name);
-    }
-
-    public function open-keyboard-for(target: int, value: string) {
-        root.keyboard-target = target;
-        vk.value = value;
+    callback choose-source(int);
+    callback preview-sources;
+    in-out property <bool> adaptive: true;
+    out property <int> page-count: 1;
+    public function open-menu() { root.modal = 2; }
+    public function open-keyboard() { root.open-menu(); }
+    public function modal-action(a: NavAction) { if a == NavAction.back { root.modal = 0; } }
+    public function scroll-step(direction: int) {}
+    property <int> pending: -1;
+    property <bool> windows;
+    property <bool> ready: selected-source >= 0 && room-names.length > 0 && !joining && !sources-loading && !starting;
+    property <bool> locked: live || starting;
+    property <int> preset: custom-height-index == 2 && custom-fps-index == 1 && custom-bitrate == 10000 ? 0 :
+        custom-height-index == 2 && custom-fps-index == 1 && custom-bitrate == 16000 ? 1 :
+        custom-height-index == 0 && custom-fps-index == 1 && custom-bitrate == 6000 ? 2 :
+        custom-height-index == 2 && custom-fps-index == 0 && custom-bitrate == 6000 ? 3 : 4;
+    function save() { root.profile = 4; root.stream-prefs-changed(); }
+    function pick() {
+        root.pending = -1;
+        root.windows = root.selected-source >= 0 && !root.sources[root.selected-source].monitor;
         root.modal = 1;
-        vk.open();
+        root.preview-sources();
     }
-
-    function keyboard-confirmed(text: string) {
-        if (root.keyboard-target == 0) {
-            root.display-name = text;
-            root.settings-changed();
-        } else if (root.keyboard-target == 1) {
-            root.relay-url = text;
-            root.settings-changed();
-        } else if (root.keyboard-target == 2) {
-            root.room-key = text;
-            root.settings-changed();
-        } else if (root.keyboard-target == 4) {
-            root.public-url = text;
-            root.settings-changed();
-        } else if (root.keyboard-target == 5) {
-            root.join-link = text;
-        } else {
-            root.new-room-name = text;
-        }
-        root.close-modal();
-    }
-
-    function close-modal() {
-        root.modal = 0;
-        root.refocus-token += 1;
-    }
-
-    function run-menu(i: int) {
-        root.close-modal();
-        if (i == 0) {
-            root.navigate(0);
-        } else if (i == 1) {
-            root.navigate(4);
-        } else if (i == 2) {
-            root.minimize-to-tray();
-        } else {
-            root.quit-app();
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.modal = 0; return accept; }
+            return reject;
         }
     }
-
-    // Ações do controle enquanto um modal está aberto.
-    public function modal-action(a: NavAction) {
-        if (root.modal == 1) {
-            vk.action(a);
-        } else if (root.modal == 2) {
-            if (a == NavAction.up) {
-                root.menu-index = max(0, root.menu-index - 1);
-            } else if (a == NavAction.down) {
-                root.menu-index = min(root.menu-items.length - 1, root.menu-index + 1);
-            } else if (a == NavAction.confirm) {
-                root.run-menu(root.menu-index);
-            } else if (a == NavAction.back || a == NavAction.menu) {
-                root.close-modal();
-            }
+    VerticalLayout {
+        padding: 22px; spacing: 11px;
+        HorizontalLayout {
+            height: 38px; spacing: 8px;
+            Label { text: root.live ? "Ao vivo" : "Transmitir tela"; font-family: "Bricolage Grotesque"; font-size: 26px; color: root.live ? #fa6464 : white; animate color { duration: 200ms; } }
+            ComboBox { width: 148px; enabled: !root.locked && root.room-names.length > 1; model: root.room-names; current-index <=> root.stream-room-index; }
+            Btn { width: 36px; label: "⚙"; clicked => { root.open-menu(); } }
         }
-    }
-
-    // Analógico direito: rolagem da área central.
-    public function scroll-step(direction: int) {
-        root.scroll-y = clamp(root.scroll-y - direction * 80px, min(0px, flick.height - flick.content-height), 0px);
-    }
-
-    HorizontalLayout {
-        width: root.width;
-        height: root.height;
-        // Barra lateral
         Rectangle {
-            width: 96px;
-            horizontal-stretch: 0;
-            background: Theme.bg-0;
-            VerticalLayout {
-                padding: Theme.sp-2;
-                spacing: Theme.sp-1;
-                Image {
-                    source: @image-url("../../discord-activity/public/rdcast-logo.png");
-                    height: 54px;
-                    image-fit: contain;
+            height: 80px; border-radius: 12px; border-width: 1px; border-color: src-hit.has-hover ? #706335 : #303338; background: #191b1d;
+            HorizontalLayout {
+                padding: 12px; spacing: 12px;
+                Rectangle {
+                    width: 92px; background: #25282b; border-radius: 6px;
+                    Image { source: @image-url("icons/cast.svg"); colorize: #facc15; width: 26px; height: 26px; }
+                    if root.selected-source >= 0 && root.sources[root.selected-source].preview.width > 0 : Image { source: root.sources[root.selected-source].preview; image-fit: contain; }
                 }
-                for item[i] in root.nav-items: NavItem {
-                    icon: item.icon;
-                    label: item.label;
-                    selected: root.current-page == i;
-                    focus-token: root.nav-focus-token;
-                    activated => { root.navigate(i); }
+                VerticalLayout {
+                    Label { text: root.live ? root.live-source : root.selected-source >= 0 ? root.sources[root.selected-source].title : root.sources-loading ? "Buscando telas…" : "Escolher tela"; }
+                    Label { font-size: 13px; color: #abaeb4; text: root.selected-source >= 0 ? root.sources[root.selected-source].detail : root.sources-message; }
                 }
-                Rectangle { }
-                if root.tray-available: NavItem {
-                    icon: @image-url("icons/cast.svg");
-                    label: @tr("Tray");
-                    activated => { root.minimize-to-tray(); }
+                Label { width: 52px; color: #facc15; text: "Trocar"; }
+            }
+            src-hit := TouchArea { enabled: !root.starting; mouse-cursor: pointer; clicked => { root.pick(); } }
+        }
+        HorizontalLayout {
+            height: 36px; Label { text: "Qualidade"; }
+            ComboBox { width: 170px; enabled: !root.locked; model: ["Recomendado","Ultra","Leve","Desktop","Personalizado"]; current-index: root.preset;
+                selected(v) => {
+                    if self.current-index < 4 {
+                        root.custom-height-index = self.current-index == 2 ? 0 : 2;
+                        root.custom-fps-index = self.current-index == 3 ? 0 : 1;
+                        root.custom-bitrate = self.current-index == 0 ? 10000 : self.current-index == 1 ? 16000 : 6000;
+                        root.save();
+                    }
                 }
             }
         }
-
-        // Lista de salas (recolhe abaixo de 1200 px, UX_GUIDELINES §6).
-        // `rooms-collapsed` vem do Rust no redimensionamento, para não criar
-        // laço entre a largura da janela e o layout.
-        if !root.rooms-collapsed && root.rooms.length > 0: Rectangle {
-            width: 240px;
-            background: Theme.bg-1;
-            VerticalLayout {
-                padding: Theme.sp-4;
-                spacing: Theme.sp-2;
-                Text { text: @tr("ROOMS"); color: Theme.text-secondary; font-size: Theme.fs-caption; font-weight: 600; }
-                for room[i] in root.rooms: MenuEntry {
-                    label: room.name;
-                    selected: root.rooms-index == i;
-                    activated => {
-                        root.rooms-index = i;
-                        root.stream-room-index = i;
-                        root.navigate(2);
-                    }
+        HorizontalLayout {
+            height: 66px; spacing: 18px;
+            VerticalLayout { horizontal-stretch: 2; spacing: 5px;
+                Label { text: "Resolução"; }
+                HorizontalLayout { spacing: 4px;
+                    for h[i] in ["720p","900p","1080p"]: Btn { label: h; enabled: !root.locked; selected: root.custom-height-index == i; clicked => { root.custom-height-index = i; root.save(); } }
                 }
-                Rectangle { }
+            }
+            VerticalLayout { width: 136px; spacing: 5px;
+                Label { text: "FPS"; }
+                HorizontalLayout { spacing: 4px;
+                    for f[i] in ["30","60"]: Btn { label: f; enabled: !root.locked; selected: root.custom-fps-index == i; clicked => { root.custom-fps-index = i; root.save(); } }
+                }
             }
         }
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            Rectangle {
-                background: Theme.bg-2;
-                flick := Flickable {
-                    content-y <=> root.scroll-y;
-                    content-width: self.width;
-                    content-height: max(self.height, content.preferred-height);
-                    content := VerticalLayout {
-                        width: flick.width;
-                        padding: Theme.sp-8;
-                        alignment: root.current-page == 0 ? center : start;
-                        if root.current-page == 0: HorizontalLayout {
-                            alignment: center;
-                            HomePage {
-                                width: 510px;
-                                display-name: root.display-name;
-                                room-name: root.stream-room-index >= 0 && root.stream-room-index < root.rooms.length ? root.rooms[root.stream-room-index].name : "";
-                                quality: root.quality-summary;
-                                name-edited(value) => {
-                                    root.display-name = value;
-                                    root.settings-changed();
-                                }
-                                edit-name(value) => { root.open-keyboard-for(0, value); }
-                                live: root.live;
-                                room-count: root.rooms.length;
-                                navigate(i) => { root.navigate(i); }
-                                join-link <=> root.join-link;
-                                joining: root.joining;
-                                message: root.home-message;
-                                message-error: root.home-message-error;
-                                refocus-token: root.refocus-token;
-                                join-room(link) => { root.join-room(link); }
-                                paste-invite => { root.paste-invite(); }
-                                request-virtual-keyboard(t) => { root.open-keyboard-for(5, t); }
-                            }
-                        }
-                        if root.current-page == 1: StreamPage {
-                            sources: root.sources;
-                            selected-source <=> root.selected-source;
-                            sources-message: root.sources-message;
-                            sources-loading: root.sources-loading;
-                            profile <=> root.profile;
-                            custom-height-index <=> root.custom-height-index;
-                            custom-fps-index <=> root.custom-fps-index;
-                            custom-bitrate <=> root.custom-bitrate;
-                            quality-summary: root.quality-summary;
-                            audio-index <=> root.audio-index;
-                            encoder-options: root.encoder-options;
-                            encoder-index <=> root.encoder-index;
-                            room-options: root.room-names;
-                            room-index <=> root.stream-room-index;
-                            live: root.live;
-                            starting: root.starting;
-                            message: root.stream-message;
-                            message-error: root.stream-message-error;
-                            refresh-sources => { root.refresh-sources(); }
-                            prefs-changed => { root.stream-prefs-changed(); }
-                            start-clicked => { root.start-stream(); }
-                            navigate(i) => { root.navigate(i); }
-                        }
-                        if root.current-page == 2: RoomsPage {
-                            rooms: root.rooms;
-                            room-index <=> root.rooms-index;
-                            relay-url: root.relay-url;
-                            refocus-token: root.refocus-token;
-                            new-room-name <=> root.new-room-name;
-                            busy: root.rooms-busy;
-                            message: root.rooms-message;
-                            message-error: root.rooms-message-error;
-                            invite-link: root.invite-link;
-                            pairing-code: root.pairing-code;
-                            create-room(name) => { root.create-room(name); }
-                            make-invite(i) => { root.make-invite(i); }
-                            make-pairing(i) => { root.make-pairing(i); }
-                            copy-invite => { root.copy-invite(); }
-                            close-room(i) => { root.close-room(i); }
-                            request-virtual-keyboard(t) => { root.open-keyboard-for(3, t); }
-                            share-status: root.room-share-status;
-                            share-active: root.room-share-active;
-                            share-mine: root.room-share-mine;
-                            starting: root.starting;
-                            refresh-status(i) => { root.refresh-room-status(i); }
-                            share-screen(i) => { root.share-screen(i); }
-                            stop-share => { root.stop-share(); }
-                            watch-room(i) => { root.watch-room(i); }
-                            leave-room(i) => { root.leave-room(i); }
-                        }
-                        if root.current-page == 3: LivePage {
-                            live: root.live;
-                            status: root.live-status;
-                            source-title: root.live-source;
-                            room-name: root.live-room;
-                            uptime: root.live-uptime;
-                            viewers: root.live-viewers;
-                            video: root.live-video;
-                            captured-fps: root.live-captured-fps;
-                            encoded-fps: root.live-encoded-fps;
-                            bitrate: root.live-bitrate;
-                            dropped: root.live-dropped;
-                            encode-ms: root.live-encode-ms;
-                            rtt: root.live-rtt;
-                            target: root.live-target;
-                            app-cpu: root.live-app-cpu;
-                            app-ram: root.live-app-ram;
-                            message: root.live-message;
-                            message-error: root.live-message-error;
-                            invite-link: root.invite-link;
-                            stop => { root.stop-stream(); }
-                            make-invite => { root.make-live-invite(); }
-                            copy-invite => { root.copy-invite(); }
-                            navigate(i) => { root.navigate(i); }
-                        }
-                        if root.current-page == 4: SettingsPage {
-                            tray-available: root.tray-available;
-                            refocus-token: root.refocus-token;
-                            language-index <=> root.language-index;
-                            display-name <=> root.display-name;
-                            deadzone <=> root.deadzone;
-                            repeat-delay <=> root.repeat-delay;
-                            repeat-interval <=> root.repeat-interval;
-                            windows-available: root.windows-available;
-                            login-enabled <=> root.login-enabled;
-                            login-error: root.login-error;
-                            login-busy: root.login-busy;
-                            change-login(value) => { root.change-login(value); }
-                            start-minimized <=> root.start-minimized;
-                            close-to-tray <=> root.close-to-tray;
-                            background-shortcuts: root.background-shortcuts;
-                            relay-url <=> root.relay-url;
-                            room-key <=> root.room-key;
-                            public-url <=> root.public-url;
-                            relay-message: root.relay-message;
-                            relay-message-error: root.relay-message-error;
-                            changed-setting => { root.settings-changed(); }
-                            language-selected(i) => { root.language-selected(i); }
-                            request-virtual-keyboard(target, t) => { root.open-keyboard-for(target, t); }
-                            test-relay => { root.test-relay(); }
-                        }
-                        if root.current-page == 5: AboutPage {
-                            version: root.version;
-                            licenses: root.licenses;
-                            update-status: root.update-status;
-                            update-error: root.update-error;
-                            update-available: root.update-available;
-                            update-busy: root.update-busy;
-                            check-updates => { root.check-updates(); }
-                            install-update => { root.install-update(); }
-                        }
-                    }
+        HorizontalLayout { height: 24px; Label { text: "Bitrate"; } Label { horizontal-alignment: right; color: #facc15; font-family: "JetBrains Mono"; font-size: 14px; text: (root.custom-bitrate / 1000) + " Mbps"; } }
+        Rectangle {
+            height: 20px;
+            track := Rectangle { height: 5px; background: #414346; border-radius: 3px;
+                Rectangle { width: (parent.width - 14px) * (root.custom-bitrate - 1000) / 19000 + 7px; background: #facc15; border-radius: 3px; x: 0;
+                    Rectangle { x: parent.width - 7px; height: 14px; width: 14px; border-radius: 7px; background: #facc15; }
                 }
             }
-
-            // Barra de status
-            if root.gamepads.length > 0: Rectangle {
-                height: 32px;
-                background: Theme.bg-0;
-                border-width: 0;
-                HorizontalLayout {
-                    padding-left: Theme.sp-4;
-                    padding-right: Theme.sp-4;
-                    spacing: Theme.sp-2;
-                    Rectangle {
-                        width: 8px;
-                        height: 8px;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: 4px;
-                        background: root.gamepads.length > 0 ? Theme.success : Theme.text-muted;
-                    }
-                    Text {
-                        text: root.gamepads.length > 0 ? @tr("{n} controller connected" | "{n} controllers connected" % root.gamepads.length) : @tr("No controller");
-                        color: Theme.text-secondary;
-                        font-size: Theme.fs-caption;
-                        vertical-alignment: center;
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    if root.live: VerticalLayout {
-                        alignment: center;
-                        LiveBadge { text: @tr("LIVE"); }
-                    }
-                    Text {
-                        text: @tr("A Confirm · B Back · LB/RB Section · Start Menu");
-                        color: Theme.text-secondary;
-                        font-size: Theme.fs-caption;
-                        vertical-alignment: center;
-                    }
-                }
+            TouchArea {
+                enabled: !root.locked; mouse-cursor: pointer;
+                function seek() { root.custom-bitrate = 1000 + round(clamp((self.mouse-x - 7px) / (self.width - 14px),0,1) * 38) * 500; }
+                moved => { if self.pressed { self.seek(); } }
+                pointer-event(e) => { if e.kind == PointerEventKind.down { self.seek(); } if e.kind == PointerEventKind.up { root.save(); } }
             }
+        }
+        Rectangle { height: 1px; background: #303338; }
+        Switch { label: root.audio-index == 1 ? "Capturar áudio do aplicativo" : "Capturar áudio do sistema"; checked: root.audio-index != 0; toggle => { if !root.locked { root.audio-index = self.checked ? 0 : 2; root.save(); } } }
+        Switch { label: "Ajustar à conexão"; checked: root.adaptive; toggle => { if !root.locked { root.adaptive = !root.adaptive; root.save(); } } }
+        Label { font-size: 14px; color: root.stream-message-error || root.home-message-error ? #ff8989 : #abaeb4; wrap: word-wrap;
+            text: root.live ? root.live-uptime + "   " + root.live-video + "   " + root.live-message : root.joining ? "Conectando à sala…" : root.home-message-error ? root.home-message : root.room-names.length == 0 ? "Configure o link da sala nas preferências." : root.stream-message;
+        }
+        Btn { height: 48px; primary: true; stop: root.live; enabled: root.live || root.ready; label: root.live ? "Encerrar transmissão" : root.starting ? "Iniciando…" : "Iniciar transmissão";
+            clicked => { if root.live { root.stop-stream(); } else { root.save(); root.start-stream(); } }
         }
     }
-
-    vk := VirtualKeyboard {
-        visible: root.modal == 1;
-        width: root.width;
-        height: root.height;
-        title: root.keyboard-target == 0 ? @tr("Display name")
-            : root.keyboard-target == 1 ? @tr("Server address")
-            : root.keyboard-target == 2 ? @tr("Room creation key")
-            : root.keyboard-target == 4 ? @tr("Public address for invites")
-            : root.keyboard-target == 5 ? @tr("Invite link")
-            : @tr("Room name");
-        max-length: root.keyboard-target == 0 ? 32 : root.keyboard-target == 3 ? 64 : root.keyboard-target == 5 ? 1024 : 256;
-        confirmed(text) => { root.keyboard-confirmed(text); }
-        cancelled => { root.close-modal(); }
-    }
-
     Rectangle {
-        visible: root.modal == 2;
-        background: #000000b3;
-        // Teclado físico também navega o menu.
-        menu-fs := FocusScope {
-            key-pressed(event) => {
-                if (event.text == Key.UpArrow) { root.modal-action(NavAction.up); return accept; }
-                if (event.text == Key.DownArrow) { root.modal-action(NavAction.down); return accept; }
-                if (event.text == Key.Return || event.text == " ") { root.modal-action(NavAction.confirm); return accept; }
-                if (event.text == Key.Escape) { root.modal-action(NavAction.back); return accept; }
-                accept
-            }
-        }
-        TouchArea { clicked => { root.close-modal(); } }
+        visible: self.opacity > 0;
+        opacity: root.modal == 0 ? 0 : 1;
+        animate opacity { duration: 165ms; easing: ease-out; }
+        background: #030405bd;
+        TouchArea { clicked => { root.modal = 0; } }
         Rectangle {
-            width: 320px;
-            height: menu.preferred-height;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            background: Theme.bg-1;
-            border-radius: Theme.radius-lg;
-            border-width: 1px;
-            border-color: Theme.border;
-            TouchArea { }
-            menu := VerticalLayout {
-                padding: Theme.sp-4;
-                spacing: Theme.sp-1;
-                Text { text: @tr("Menu"); color: Theme.text-secondary; font-size: Theme.fs-caption; font-weight: 600; }
-                for label[i] in root.menu-items: MenuEntry {
-                    label: label;
-                    selected: root.menu-index == i;
-                    activated => { root.run-menu(i); }
+            width: 444px; height: 512px; border-radius: 16px; background: #191b1d; border-width: 1px; border-color: #393c41;
+            y: root.modal == 0 ? 58px : 46px;
+            animate y { duration: 180ms; easing: ease-out; }
+            TouchArea {}
+            if root.modal == 1 : VerticalLayout {
+                padding: 18px; spacing: 14px;
+                Label { height: 32px; text: "O que você quer transmitir?"; font-family: "Bricolage Grotesque"; font-size: 23px; }
+                HorizontalLayout { spacing: 6px;
+                    Btn { label: "Telas"; selected: !root.windows; clicked => { root.windows = false; root.pending = -1; } }
+                    Btn { label: "Janelas"; selected: root.windows; clicked => { root.windows = true; root.pending = -1; } }
+                }
+                ScrollView {
+                    viewport-width: self.visible-width;
+                    viewport-height: max(self.visible-height,ceil((root.windows ? root.sources.length - root.monitor-count : root.monitor-count) / 2) * 148px);
+                    for item[i] in root.sources: Rectangle {
+                        visible: item.monitor != root.windows;
+                        property <int> pos: item.monitor ? i : i - root.monitor-count;
+                        x: mod(pos,2) * 196px; y: floor(pos / 2) * 148px;
+                        width: 190px; height: 140px; border-radius: 9px; border-width: 2px;
+                        border-color: root.pending == i || (root.pending < 0 && root.selected-source == i) ? #facc15 : tap.has-hover ? #777 : #303338;
+                        animate border-color { duration: 150ms; }
+                        VerticalLayout { padding: 7px;
+                            Image { height: 94px; source: item.preview.width > 0 ? item.preview : @image-url("icons/cast.svg"); image-fit: contain; }
+                            Label { text: item.title; font-size: 14px; }
+                        }
+                        tap := TouchArea { mouse-cursor: pointer; clicked => { root.pending = i; } double-clicked => { root.choose-source(i); root.modal = 0; } }
+                    }
+                }
+                HorizontalLayout { spacing: 8px;
+                    Btn { label: "Cancelar"; clicked => { root.modal = 0; } }
+                    Btn { label: "Selecionar"; primary: true; enabled: root.pending >= 0 && !root.sources-loading; clicked => { root.choose-source(root.pending); root.modal = 0; } }
+                }
+            }
+            if root.modal == 2 : VerticalLayout {
+                padding: 20px; spacing: 10px;
+                Label { text: "Preferências"; font-size: 24px; font-family: "Bricolage Grotesque"; }
+                Label { text: "Nome na sala"; }
+                LineEdit { text <=> root.display-name; placeholder-text: "Jogador"; }
+                Switch { label: "Iniciar com o Windows"; checked: root.login-enabled; toggle => { if !root.login-busy { root.change-login(!self.checked); } } }
+                Switch { label: "Iniciar na bandeja"; checked: root.start-minimized; toggle => { root.start-minimized = !self.checked; root.settings-changed(); } }
+                Switch { label: "Fechar para a bandeja"; checked: root.close-to-tray; toggle => { root.close-to-tray = !self.checked; root.settings-changed(); } }
+                Btn { label: "Colar link privado da sala"; enabled: !root.locked && !root.joining; clicked => { root.paste-invite(); } }
+                Label { text: root.login-error ? "Erro ao configurar o Windows" : root.home-message; wrap: word-wrap; }
+                HorizontalLayout { spacing: 8px;
+                    Btn { label: "Bandeja"; enabled: root.tray-available; clicked => { root.settings-changed(); root.modal = 0; root.minimize-to-tray(); } }
+                    Btn { label: "Concluir"; primary: true; clicked => { root.settings-changed(); root.modal = 0; } }
                 }
             }
         }
     }
+    in property <int> monitor-count;
 }

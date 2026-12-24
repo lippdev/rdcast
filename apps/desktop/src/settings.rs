@@ -109,6 +109,7 @@ pub struct StreamPrefs {
     pub custom_bitrate_kbps: u32,
     /// 0 desligado, 1 aplicativo, 2 sistema inteiro.
     pub audio: u8,
+    pub adaptive: bool,
     /// Nome do encoder escolhido; vazio = automático.
     pub encoder: String,
 }
@@ -116,11 +117,12 @@ pub struct StreamPrefs {
 impl Default for StreamPrefs {
     fn default() -> Self {
         Self {
-            profile: 1,
+            profile: 4,
             custom_height: 1080,
             custom_fps: 60,
-            custom_bitrate_kbps: 8000,
-            audio: 1,
+            custom_bitrate_kbps: 10000,
+            audio: 2,
+            adaptive: true,
             encoder: String::new(),
         }
     }
@@ -153,7 +155,9 @@ impl StreamPrefs {
     /// Qualidade efetiva (o plano gratuito vai até 1080p60, sem restrição artificial).
     /// Adaptação durante a transmissão: o perfil Competitivo prioriza o desempenho do jogo.
     pub fn adaptation(&self) -> vellcast_core::Adaptation {
-        if self.profile == 3 {
+        if !self.adaptive {
+            vellcast_core::Adaptation::Off
+        } else if self.profile == 3 {
             vellcast_core::Adaptation::Competitive
         } else {
             vellcast_core::Adaptation::Balanced
@@ -422,6 +426,7 @@ mod tests {
             custom_fps: 144,
             custom_bitrate_kbps: 99_999,
             audio: 7,
+            adaptive: true,
             encoder: "x".repeat(300),
         }
         .sanitized();

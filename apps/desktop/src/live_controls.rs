@@ -775,6 +775,19 @@ fn apply_quality(ui: &AppWindow) {
 }
 
 /// Confirmação de reinício: troca de fonte ou qualidade que reinicia o vídeo.
+pub fn switch_to(ui: &AppWindow, index: i32) {
+    let Some(id) = with_state(|st| st.sources.get(index as usize).map(|s| s.id)).flatten() else {
+        return;
+    };
+    let Some(i) = with_controls(|c| c.sources.iter().position(|s| s.id == id)) else {
+        return;
+    };
+    let s = state(ui);
+    s.set_open_panel(PANEL_SOURCE);
+    source_picked(ui, i as i32);
+    confirm_restart(ui);
+    s.set_open_panel(0);
+}
 fn confirm_restart(ui: &AppWindow) {
     let s = state(ui);
     let request = match s.get_open_panel() {

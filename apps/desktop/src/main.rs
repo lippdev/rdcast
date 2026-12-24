@@ -15,7 +15,9 @@ mod live_controls;
 mod lobby;
 mod local_relay;
 mod paths;
+mod preview;
 mod procstats;
+mod provision;
 mod relay_api;
 mod repaint;
 mod rooms;
@@ -430,6 +432,16 @@ fn show_window(ui: &AppWindow) {
         w.focus_window();
     });
     with_state(|st| st.window_visible = true);
+    if !ui.get_live() && !ui.get_starting() {
+        if !ui.get_sources_loading() {
+            actions::refresh_sources(ui);
+        }
+        if !ui.get_joining()
+            && let Some(link) = provision::link()
+        {
+            ui.invoke_join_room(link.into());
+        }
+    }
     actions::update_live_timer(ui);
 }
 
