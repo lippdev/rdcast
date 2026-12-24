@@ -217,3 +217,39 @@ mod tests {
         assert!(buffer == first);
     }
 }
+
+/// Clip the actual opaque HWND, including hit testing, without a translucent
+/// swapchain. Keep the radius in logical pixels when switching displays.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn round_window(w: &winit::window::Window) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(RawWindowHandle::Win32(h)) = w.window_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    let size = w.outer_size();
+    if size.width == 0 || size.height == 0 || w.is_minimized() == Some(true) {
+        return;
+    }
+    let diameter = (36.0 * w.scale_factor()).round() as i32;
+    let hwnd = HWND(h.hwnd.get() as *mut _);
+    // SAFETY: called from the window thread with a live handle. The OS owns
+    // the region on success. On failure we still own it and must release it.
+    unsafe {
+        let region = CreateRoundRectRgn(
+            0,
+            0,
+            size.width as i32 + 1,
+            size.height as i32 + 1,
+            diameter,
+            diameter,
+        );
+        if !region.is_invalid() && SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(HGDIOBJ(region.0));
+            tracing::warn!("Não foi possível arredondar a janela");
+        }
+    }
+}

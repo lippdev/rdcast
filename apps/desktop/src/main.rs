@@ -450,6 +450,8 @@ fn show_window(ui: &AppWindow) {
     }
     ui.window().with_winit_window(|w| {
         w.set_minimized(false);
+        #[cfg(windows)]
+        repaint::round_window(w);
         w.focus_window();
     });
     with_state(|st| st.window_visible = true);
@@ -508,6 +510,8 @@ fn track_window_focus(ui: &AppWindow) {
                 });
             }
             winit::event::WindowEvent::Resized(size) => {
+                #[cfg(windows)]
+                window.with_winit_window(|w| repaint::round_window(w));
                 let width = size.width as f32 / window.scale_factor();
                 if let Some(ui) = weak.upgrade() {
                     ui.set_rooms_collapsed(width < 1200.0);

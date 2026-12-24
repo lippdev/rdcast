@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use vellcast_core::{
     AudioMode, EncoderInfo, EncoderPreference, SessionConfig, SessionEvent, SessionStats,
     SourceInfo, SourceKind,
@@ -93,6 +93,20 @@ pub fn init(ui: &AppWindow) {
 }
 
 fn wire(ui: &AppWindow) {
+    let w = ui.as_weak();
+    ui.on_scan_sources(move || {
+        if let Some(ui) = w.upgrade()
+            && ui.window().is_visible()
+            && !ui.window().is_minimized()
+        {
+            ui.set_scanning(true);
+            with_state(|st| {
+                if let Some(engine) = &st.engine {
+                    engine.send(Command::ListSources);
+                }
+            });
+        }
+    });
     let w = ui.as_weak();
     ui.on_preview_sources(move || {
         if let Some(ui) = w.upgrade()
@@ -320,15 +334,44 @@ fn source_detail(s: &SourceInfo) -> String {
     }
 }
 
+fn same_source(a: &SourceInfo, b: &SourceInfo) -> bool {
+    a.kind == b.kind && a.id == b.id && a.process_id == b.process_id
+}
+
+fn remap_source(old: &[SourceInfo], new: &[SourceInfo], index: i32) -> i32 {
+    old.get(index as usize)
+        .and_then(|prior| new.iter().position(|s| same_source(s, prior)))
+        .map_or(-1, |i| i as i32)
+}
+
+#[test]
+fn picker_follows_the_window_across_refreshes() {
+    let window = |id, pid| SourceInfo {
+        id: vellcast_core::SourceId(id),
+        kind: SourceKind::Window,
+        process_id: Some(pid),
+        process_name: None,
+        title: "Editor".into(),
+        width: 1280,
+        height: 720,
+        likely_game: false,
+    };
+    let old = [window(1, 1), window(2, 2)];
+    let new = [window(3, 3), window(1, 1), window(2, 2)];
+    assert_eq!(remap_source(&old, &new, 1), 2);
+    assert_eq!(remap_source(&new, &old, 0), -1);
+    assert_eq!(remap_source(&old, &[window(1, 3)], 0), -1);
+    assert_eq!(remap_source(&old, &new, -1), -1);
+}
+
 fn set_sources(ui: &AppWindow, result: Result<Vec<SourceInfo>, String>) {
+    let passive = ui.get_scanning() && !ui.get_sources_loading();
+    ui.set_scanning(false);
+    if passive && (ui.get_modal() != 1 || result.is_err()) {
+        return;
+    }
     ui.set_sources_loading(false);
-    let previous = with_state(|st| {
-        let i = ui.get_selected_source();
-        (i >= 0)
-            .then(|| st.sources.get(i as usize).map(|s| s.id))
-            .flatten()
-    })
-    .flatten();
+
     let mut list = match result {
         Ok(list) => list,
         Err(e) => {
@@ -346,6 +389,15 @@ fn set_sources(ui: &AppWindow, result: Result<Vec<SourceInfo>, String>) {
             s.title.to_lowercase(),
         )
     });
+    let old = with_state(|st| st.sources.clone()).unwrap_or_default();
+    if passive && old == list {
+        return;
+    }
+    let pending = remap_source(&old, &list, ui.get_pending());
+    let missing_preview = list
+        .iter()
+        .any(|s| !old.iter().any(|prior| same_source(s, prior)));
+    let model = ui.get_sources();
     let count = list
         .iter()
         .take_while(|s| s.kind == SourceKind::Monitor)
@@ -358,7 +410,12 @@ fn set_sources(ui: &AppWindow, result: Result<Vec<SourceInfo>, String>) {
             detail: source_detail(s).into(),
             game: s.likely_game,
             monitor: s.kind == SourceKind::Monitor,
-            preview: Default::default(),
+            preview: old
+                .iter()
+                .position(|prior| same_source(s, prior))
+                .and_then(|i| model.row_data(i))
+                .map(|item| item.preview)
+                .unwrap_or_default(),
         })
         .collect();
     if items.is_empty() && ui.get_sources_message().is_empty() {
@@ -367,19 +424,15 @@ fn set_sources(ui: &AppWindow, result: Result<Vec<SourceInfo>, String>) {
             "No window or monitor found. Open the game and select Refresh list.",
         ));
     }
-    let selected = previous
-        .and_then(|id| list.iter().position(|s| s.id == id))
-        .map_or(
-            if previous.is_none() && count > 0 {
-                0
-            } else {
-                -1
-            },
-            |i| i as i32,
-        );
+    let selected = if ui.get_selected_source() < 0 && count > 0 && !passive {
+        0
+    } else {
+        remap_source(&old, &list, ui.get_selected_source())
+    };
     ui.set_sources(ModelRc::new(VecModel::from(items)));
+    ui.set_pending(pending);
     ui.set_selected_source(selected);
-    if ui.get_modal() == 1 || selected >= 0 {
+    if (!passive || missing_preview) && (ui.get_modal() == 1 || selected >= 0) {
         crate::preview::load(ui, list.clone());
     }
     with_state(|st| st.sources = list);
