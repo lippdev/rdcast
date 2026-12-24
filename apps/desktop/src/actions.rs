@@ -316,7 +316,7 @@ fn source_detail(s: &SourceInfo) -> String {
     };
     match &s.process_name {
         Some(p) => format!("{kind} · {p} · {}×{}", s.width, s.height),
-        None => format!("{kind} · {}×{}", s.width, s.height),
+        None => format!("{} × {}", s.width, s.height),
     }
 }
 
@@ -379,7 +379,7 @@ fn set_sources(ui: &AppWindow, result: Result<Vec<SourceInfo>, String>) {
         );
     ui.set_sources(ModelRc::new(VecModel::from(items)));
     ui.set_selected_source(selected);
-    if ui.get_modal() == 1 {
+    if ui.get_modal() == 1 || selected >= 0 {
         crate::preview::load(ui, list.clone());
     }
     with_state(|st| st.sources = list);
@@ -962,14 +962,23 @@ fn make_invite(ui: &AppWindow, room_id: String) {
     };
     if room.joined && room.id.starts_with("hub.") {
         let link = format!("{}/#chave={}", room.relay, room.viewer_token);
-        match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(link)) {
-            Ok(()) => set_live_message(
-                ui,
-                &t("Link privado copiado.", "Private link copied."),
-                false,
-            ),
-            Err(_) => set_live_message(ui, &t("Falha ao copiar.", "Could not copy."), true),
-        }
+        let copied = arboard::Clipboard::new()
+            .and_then(|mut clipboard| clipboard.set_text(link))
+            .is_ok();
+        ui.set_copy_status(
+            if copied {
+                "Link privado copiado."
+            } else {
+                "Falha ao copiar."
+            }
+            .into(),
+        );
+        let weak = ui.as_weak();
+        Timer::single_shot(Duration::from_secs(2), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_copy_status(SharedString::new());
+            }
+        });
         return;
     }
     if crate::lobby::refuse_owner_action(ui, &room) {

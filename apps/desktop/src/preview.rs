@@ -1,6 +1,6 @@
 //! One local snapshot per source when the picker opens. No continuous polling.
 use crate::ui::AppWindow;
-use slint::{Image, Model, Rgb8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Image, Model, Rgb8Pixel, SharedPixelBuffer};
 use vellcast_core::SourceInfo;
 #[cfg(windows)]
 pub use win::primary;
@@ -10,12 +10,18 @@ pub fn primary(_: &SourceInfo) -> bool {
 }
 
 pub fn load(ui: &AppWindow, sources: Vec<SourceInfo>) {
+    let all = ui.get_modal() == 1;
+    let selected = ui.get_selected_source();
     crate::actions::background(
         ui,
         move || {
             sources
                 .into_iter()
-                .map(|s| {
+                .enumerate()
+                .map(|(i, s)| {
+                    if !all && i as i32 != selected {
+                        return (s.id, None);
+                    }
                     #[cfg(windows)]
                     let pixels = win::snapshot(&s);
                     #[cfg(not(windows))]
@@ -25,7 +31,7 @@ pub fn load(ui: &AppWindow, sources: Vec<SourceInfo>) {
                 .collect::<Vec<_>>()
         },
         |ui, data| {
-            if ui.get_modal() != 1 {
+            if !ui.window().is_visible() {
                 return;
             }
             let model = ui.get_sources();
