@@ -1,0 +1,48 @@
+# Deploy de produção do RdCast na VPS atrás do Traefik do Dokploy.
+#   docker compose -f infrastructure/docker/docker-compose.rdcast.yml up -d --build
+services:
+  rdcast-relay:
+    container_name: rdcast-relay
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/relay.Dockerfile
+    env_file: relay.env
+    ports:
+      - "127.0.0.1:8788:8788"
+    networks:
+      - dokploy-network
+    restart: unless-stopped
+    read_only: true
+    volumes:
+      - rdcast-data:/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 4g
+    memswap_limit: 6g
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=dokploy-network"
+      - "traefik.http.services.rdcast-relay.loadbalancer.server.port=8788"
+      - "traefik.http.services.rdcast-relay.loadbalancer.responseforwarding.flushinterval=1ms"
+      - "traefik.http.routers.rdcast-web.rule=Host(`rdcast.nextestudios.com`)"
+      - "traefik.http.routers.rdcast-web.entrypoints=web"
+      - "traefik.http.routers.rdcast-web.middlewares=rdcast-https-redirect"
+      - "traefik.http.middlewares.rdcast-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.rdcast-https-redirect.redirectscheme.permanent=true"
+      - "traefik.http.routers.rdcast-websecure.rule=Host(`rdcast.nextestudios.com`)"
+      - "traefik.http.routers.rdcast-websecure.entrypoints=websecure"
+      - "traefik.http.routers.rdcast-websecure.tls=true"
+      - "traefik.http.routers.rdcast-websecure.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.rdcast-websecure.service=rdcast-relay"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8788 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ok <&3"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  rdcast-data:
+
+networks:
+  dokploy-network:
+    external: true

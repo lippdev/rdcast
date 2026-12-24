@@ -153,7 +153,7 @@ export function App() {
       <header className="topbar">
         <span className="brand">
           <span className="brand-mark" aria-hidden />
-          Vellcast
+          RdCast
         </span>
         <span className="tag">ETAPA 0 · validação</span>
         <span className="spacer" />

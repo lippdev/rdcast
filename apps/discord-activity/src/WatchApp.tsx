@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { BrandMark } from './BrandMark';
 import type { ConnectionStatus } from './connection';
 import { GamepadMonitor } from './gamepad';
 import type { Participant, Presence } from './protocol';
@@ -141,8 +142,8 @@ export function WatchApp() {
     <div className="watch watch-fit">
       <header className="topbar">
         <span className="brand">
-          <span className="brand-mark" aria-hidden />
-          Vellcast
+          <BrandMark size={24} />
+          RdCast
         </span>
         <span className="tag">{room?.name ?? (roomId ? 'Sala privada' : '')}</span>
         {live && sharer && <span className="tag">{sharer} está compartilhando</span>}

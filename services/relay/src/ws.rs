@@ -42,6 +42,7 @@ const MAX_BATCH: usize = 64;
 struct Gate<'a> {
     waiting_keyframe: &'a mut bool,
     stale_after: std::time::Duration,
+    viewer_session: &'a str,
 }
 
 impl Gate<'_> {
@@ -51,7 +52,9 @@ impl Gate<'_> {
                 if msg.received_at.elapsed() > self.stale_after {
                     metrics::inc(&relay.metrics.stale_frames_dropped);
                     *self.waiting_keyframe = true;
-                    room.request_keyframe(Instant::now());
+                    let now = Instant::now();
+                    room.request_keyframe(now);
+                    room.report_viewer_congestion(self.viewer_session, now);
                     return None;
                 }
                 if *self.waiting_keyframe {
@@ -299,6 +302,7 @@ async fn run_publisher(
     // Rajada de 2 s: keyframes são bem maiores que a média.
     let mut ingress = TokenBucket::new(bytes_per_sec * 2.0, bytes_per_sec, Instant::now());
     let idle = relay.config.client_idle_timeout;
+    let send_timeout = relay.config.send_timeout;
 
     let graceful = loop {
         tokio::select! {
@@ -340,17 +344,48 @@ async fn run_publisher(
                     }
                     MessageType::StreamEnd => break true,
                     MessageType::Ping => {
-                        if let Some(p) = pong(&header, &data[vellcast_protocol::HEADER_LEN..]) {
-                            let _ = sink.send(Message::Binary(p)).await;
+                        if let Some(p) = pong(&header, &data[vellcast_protocol::HEADER_LEN..])
+                            && !matches!(
+                                tokio::time::timeout(send_timeout, sink.send(Message::Binary(p))).await,
+                                Ok(Ok(()))
+                            )
+                        {
+                            break false;
                         }
+                    }
+                    MessageType::Signal => {
+                        room.send_signal_to_viewer(&data[vellcast_protocol::HEADER_LEN..]);
                     }
                     _ => {}
                 }
             }
             Some(()) = lease.keyframe_rx.recv() => {
                 metrics::inc(&relay.metrics.keyframe_requests_forwarded);
-                if let Ok(msg) = encode(&Header::new(MessageType::KeyframeRequest, 0), &[]) {
-                    let _ = sink.send(Message::Binary(msg)).await;
+                if let Ok(msg) = encode(&Header::new(MessageType::KeyframeRequest, 0), &[])
+                    && !matches!(
+                        tokio::time::timeout(send_timeout, sink.send(Message::Binary(msg))).await,
+                        Ok(Ok(()))
+                    )
+                {
+                    break false;
+                }
+            }
+            Some(()) = lease.congestion_rx.recv() => {
+                if let Ok(msg) = encode(&Header::new(MessageType::Congestion, 0), &[])
+                    && !matches!(
+                        tokio::time::timeout(send_timeout, sink.send(Message::Binary(msg))).await,
+                        Ok(Ok(()))
+                    )
+                {
+                    break false;
+                }
+            }
+            Some(pkt) = lease.signal_rx.recv() => {
+                if !matches!(
+                    tokio::time::timeout(send_timeout, sink.send(Message::Binary(pkt))).await,
+                    Ok(Ok(()))
+                ) {
+                    break false;
                 }
             }
             kicked = &mut lease.kicked => {
@@ -440,6 +475,7 @@ async fn run_viewer(
 
     let mut closed = room.closed_signal();
     let mut revocations = room.revocation_signal();
+    let mut signal_rx = room.register_viewer_signal(session_id);
     let idle = tokio::time::sleep(relay.config.client_idle_timeout);
     tokio::pin!(idle);
 
@@ -465,6 +501,9 @@ async fn run_viewer(
                     MessageType::KeyframeRequest => {
                         room.request_keyframe(Instant::now());
                     }
+                    MessageType::Signal => {
+                        room.send_signal_to_publisher(session_id, &payload);
+                    }
                     _ => {}
                 }
             }
@@ -474,7 +513,9 @@ async fn run_viewer(
                     Err(RecvError::Lagged(n)) => {
                         metrics::add(&relay.metrics.lagged_messages, n);
                         waiting_keyframe = true;
-                        room.request_keyframe(Instant::now());
+                        let now = Instant::now();
+                        room.request_keyframe(now);
+                        room.report_viewer_congestion(session_id, now);
                         continue;
                     }
                     Err(RecvError::Closed) => break,
@@ -483,7 +524,11 @@ async fn run_viewer(
                 // enfileiradas com `feed` e enviadas com um único `flush`
                 // (uma escrita no socket por lote em vez de uma por mensagem).
                 batch.clear();
-                let mut gate = Gate { waiting_keyframe: &mut waiting_keyframe, stale_after };
+                let mut gate = Gate {
+                    waiting_keyframe: &mut waiting_keyframe,
+                    stale_after,
+                    viewer_session: session_id,
+                };
                 if let Some(data) = gate.admit(first, relay, room) {
                     batch.push(data);
                 }
@@ -499,7 +544,9 @@ async fn run_viewer(
                             Err(TryRecvError::Lagged(n)) => {
                                 metrics::add(&relay.metrics.lagged_messages, n);
                                 *gate.waiting_keyframe = true;
-                                room.request_keyframe(Instant::now());
+                                let now = Instant::now();
+                                room.request_keyframe(now);
+                                room.report_viewer_congestion(session_id, now);
                             }
                             Err(TryRecvError::Closed) => {
                                 closed_now = true;
@@ -549,6 +596,12 @@ async fn run_viewer(
                 send_error(&mut sink, ErrorCode::IdleTimeout, "inatividade").await;
                 break;
             }
+            Some(pkt) = signal_rx.recv() => {
+                match tokio::time::timeout(send_timeout, sink.send(Message::Binary(pkt))).await {
+                    Ok(Ok(())) => {}
+                    _ => break,
+                }
+            }
             Ok(()) = presence.changed() => {
                 // Só a versão mais recente importa: mudanças em rajada viram um envio.
                 let msg = presence.borrow_and_update().clone();
@@ -563,5 +616,6 @@ async fn run_viewer(
             }
         }
     }
+    room.unregister_viewer_signal(session_id);
     tracing::debug!(room = %room.id, session = %session_id, "espectador desconectado");
 }

@@ -376,7 +376,7 @@ async fn rejects_oversized_messages() {
     let mut viewer = auth(addr, &token, ConnectRole::Viewer).await;
     send(
         &mut viewer,
-        encode(&Header::new(MessageType::Ping, 0), &[0; 4096]).unwrap(),
+        encode(&Header::new(MessageType::Ping, 0), &[0; 20_000]).unwrap(),
     )
     .await;
     expect_error(&mut viewer, ErrorCode::MessageTooLarge).await;

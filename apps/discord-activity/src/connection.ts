@@ -219,6 +219,10 @@ export class Connection {
     this.send(encodePacket(MessageType.KeyframeRequest, 0, 0));
   }
 
+  sendSignal(body: unknown): void {
+    this.send(encodePacket(MessageType.Signal, 0, 0, new TextEncoder().encode(JSON.stringify(body))));
+  }
+
   private send(data: ArrayBuffer): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(data);
   }

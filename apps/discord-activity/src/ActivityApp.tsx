@@ -117,7 +117,7 @@ export function ActivityApp() {
       <header className="topbar">
         <span className="brand">
           <span className="brand-mark" aria-hidden />
-          Vellcast
+          RdCast
         </span>
         <span className="tag">{watching ? watching.name : 'Activity'}</span>
         <span className="spacer" />
@@ -154,7 +154,7 @@ export function ActivityApp() {
             <section>
               <h2>Transmissões neste canal</h2>
               {streams.length === 0 ? (
-                <p className="muted small">Nenhuma sala vinculada ainda. Digite o código mostrado no app do Vellcast.</p>
+                <p className="muted small">Nenhuma sala vinculada ainda. Digite o código mostrado no app do RdCast.</p>
               ) : (
                 <ul className="activity-streams">
                   {streams.map((s) => (
@@ -172,7 +172,7 @@ export function ActivityApp() {
             </section>
 
             <section>
-              <h2>Parear com o app do Vellcast</h2>
+              <h2>Parear com o app do RdCast</h2>
               <p className="muted small">
                 No computador de quem transmite: Salas → selecione a sala → <strong>Parear com o Discord</strong>.
               </p>

@@ -14,24 +14,27 @@ async fn main() -> Result<()> {
         max_viewers_per_room = config.max_viewers_per_room,
         max_publisher_kbps = config.max_publisher_kbps,
         create_room_key = config.create_room_key.is_some(),
+        hub_enabled = config.hub_key.is_some(),
         trust_proxy = config.trust_proxy,
         persistent = config.db_path.is_some(),
         secret_rotation = config.previous_secret.is_some(),
         player = config.static_dir.as_ref().map(|d| d.display().to_string()).unwrap_or_else(|| "desativado".into()),
-        "vellcast-relay iniciando"
+        "rdcast-relay iniciando"
     );
     let listener = tokio::net::TcpListener::bind(bind)
         .await
         .with_context(|| format!("bind em {bind}"))?;
     serve_with_shutdown(Relay::from_config(config)?, listener, shutdown_signal()).await?;
-    tracing::info!("vellcast-relay encerrado");
+    tracing::info!("rdcast-relay encerrado");
     Ok(())
 }
 
 fn init_logs() {
     let filter =
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-    let json = std::env::var("VELLCAST_LOG_FORMAT").is_ok_and(|v| v == "json");
+    let json = std::env::var("RDCAST_LOG_FORMAT")
+        .or_else(|_| std::env::var("VELLCAST_LOG_FORMAT"))
+        .is_ok_and(|v| v == "json");
     let builder = tracing_subscriber::fmt().with_env_filter(filter);
     if json {
         builder.json().init();

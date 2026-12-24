@@ -1,0 +1,433 @@
+// Tile individual de uma live no modo Multi-Live do RdCast.
+// Prioriza WebRTC Direct (UDP, ~20 ms Brasil↔Brasil, <video> nativo sem stutter)
+// com sinalização pelo relay e fallback automático para WebSocket + WebCodecs
+// caso o transmissor seja o app desktop ou haja NAT estrito.
+
+import { useEffect, useRef, useState } from 'react';
+import { Volume2, VolumeX } from 'lucide-react';
+import { Connection, wsUrl, type ConnectionStatus } from './connection';
+import { watchHubStream } from './hub';
+import { Player } from './player';
+import { MessageType } from './protocol';
+import { MAX_RTC_BITRATE_BPS, RTC_ICE_SERVERS, tuneSdpForQuality } from './publisher';
+
+export interface TileStats {
+  resolution: string | null;
+  decodedFps: number;
+  bitrateKbps: number;
+  latencyMs: number | null;
+  rttMs: number | null;
+  dropped: number;
+  audioSupported: boolean | null;
+}
+
+interface StreamTileProps {
+  hubKey: string;
+  roomId: string;
+  streamId: string;
+  label: string;
+  displayName?: string;
+  /** `true` quando há 2+ lives visíveis lado a lado. */
+  inGrid: boolean;
+  /** `true` se este tile é o dono do áudio ativo. */
+  audioActive: boolean;
+  /** Gesto do usuário já liberou áudio globalmente. */
+  audioUnlocked: boolean;
+  volume: number;
+  onSelect(): void;
+  onSelectAudio(): void;
+  onStats?(streamId: string, stats: TileStats): void;
+  registerCanvas?(streamId: string, el: HTMLVideoElement | HTMLCanvasElement | null): void;
+}
+
+const RTC_FALLBACK_MS = 6000;
+
+export function StreamTile({
+  hubKey,
+  roomId,
+  streamId,
+  label,
+  displayName,
+  inGrid,
+  audioActive,
+  audioUnlocked,
+  volume,
+  onSelect,
+  onSelectAudio,
+  onStats,
+  registerCanvas,
+}: StreamTileProps) {
+  const [token, setToken] = useState<string | null>(null);
+  const [status, setStatus] = useState<ConnectionStatus>('conectando');
+  const [hasFrame, setHasFrame] = useState(false);
+  const [mode, setMode] = useState<'rtc' | 'ws'>(
+    typeof RTCPeerConnection !== 'undefined' ? 'rtc' : 'ws',
+  );
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const playerRef = useRef<Player | null>(null);
+  const modeRef = useRef<'rtc' | 'ws'>(mode);
+  const audioActiveRef = useRef(audioActive);
+  const audioUnlockedRef = useRef(audioUnlocked);
+  const volumeRef = useRef(volume);
+  const onStatsRef = useRef(onStats);
+  modeRef.current = mode;
+  audioActiveRef.current = audioActive;
+  audioUnlockedRef.current = audioUnlocked;
+  volumeRef.current = volume;
+  onStatsRef.current = onStats;
+
+  useEffect(() => {
+    const el = mode === 'rtc' ? videoRef.current : canvasRef.current;
+    registerCanvas?.(streamId, el);
+    return () => registerCanvas?.(streamId, null);
+  }, [streamId, mode, registerCanvas]);
+
+  // Busca token de espectador apenas para este sub-stream.
+  useEffect(() => {
+    let cancelled = false;
+    watchHubStream(hubKey, roomId, streamId, displayName)
+      .then((res) => {
+        if (!cancelled) setToken(res.viewerToken);
+      })
+      .catch(() => {
+        if (!cancelled) setStatus('encerrado');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hubKey, roomId, streamId, displayName]);
+
+  // Abre sinalização WebSocket + WebRTC Direct UDP (com fallback automático para WebCodecs/WS).
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const video = videoRef.current;
+    if (!canvas || !video || !token) return;
+
+    let conn: Connection | null = null;
+    let pc: RTCPeerConnection | null = null;
+    let pendingIce: RTCIceCandidateInit[] = [];
+    let fallbackTimer: number | undefined;
+    let fallbackRequested = false;
+    let prevBytes = 0;
+    let prevStatsAt = 0;
+    const rtcSupported = typeof RTCPeerConnection !== 'undefined';
+
+    setHasFrame(false);
+    setMode(rtcSupported ? 'rtc' : 'ws');
+
+    const player = new Player(canvas, {
+      serverToLocalMs: (us) => conn?.serverToLocalMs(us) ?? null,
+      requestKeyframe: () => conn?.requestKeyframe(),
+      onFrameRendered: () => {
+        if (modeRef.current === 'ws') setHasFrame(true);
+      },
+    });
+    player.setVolume(audioActiveRef.current ? volumeRef.current : 0);
+    if (audioActiveRef.current && audioUnlockedRef.current) {
+      void player.enableAudio();
+    }
+    playerRef.current = player;
+
+    const closeRtc = () => {
+      window.clearTimeout(fallbackTimer);
+      pendingIce = [];
+      if (pc) {
+        try {
+          pc.close();
+        } catch {
+          // Ignora.
+        }
+        pc = null;
+      }
+      if (video.srcObject) {
+        video.srcObject = null;
+      }
+    };
+
+    const triggerWsFallback = () => {
+      if (fallbackRequested) return;
+      fallbackRequested = true;
+      closeRtc();
+      modeRef.current = 'ws';
+      setMode('ws');
+      conn?.sendSignal({ kind: 'ws_fallback' });
+    };
+
+    const startRtcJoin = () => {
+      if (!rtcSupported || fallbackRequested) {
+        conn?.sendSignal({ kind: 'ws_fallback' });
+        return;
+      }
+      closeRtc();
+      modeRef.current = 'rtc';
+      setMode('rtc');
+      conn?.sendSignal({ kind: 'rtc_join' });
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = window.setTimeout(() => {
+        if (!pc || (pc.connectionState !== 'connected' && pc.iceConnectionState !== 'connected')) {
+          triggerWsFallback();
+        }
+      }, RTC_FALLBACK_MS);
+    };
+
+    const handleSignal = async (payload: Uint8Array) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(new TextDecoder().decode(payload)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+      const kind = typeof msg.kind === 'string' ? msg.kind : null;
+      if (!kind || fallbackRequested) return;
+
+      if (kind === 'offer' && typeof msg.sdp === 'string') {
+        closeRtc();
+        const nextPc = new RTCPeerConnection({
+          iceServers: RTC_ICE_SERVERS,
+          bundlePolicy: 'max-bundle',
+          rtcpMuxPolicy: 'require',
+        });
+        pc = nextPc;
+
+        const remoteStream = new MediaStream();
+        nextPc.ontrack = (ev) => {
+          const stream = ev.streams[0];
+          if (stream) {
+            video.srcObject = stream;
+          } else {
+            remoteStream.addTrack(ev.track);
+            video.srcObject = remoteStream;
+          }
+          video.muted = !(audioActiveRef.current && audioUnlockedRef.current);
+          video.volume = volumeRef.current;
+          void video.play().catch(() => {
+            // Se autoplay com som for bloqueado, inicia mutado até gesto do usuário.
+            video.muted = true;
+            void video.play().catch(() => undefined);
+          });
+          window.clearTimeout(fallbackTimer);
+          modeRef.current = 'rtc';
+          setMode('rtc');
+          setHasFrame(true);
+        };
+
+        nextPc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            conn?.sendSignal({ kind: 'ice', candidate: ev.candidate.toJSON() });
+          }
+        };
+
+        nextPc.onconnectionstatechange = () => {
+          if (nextPc.connectionState === 'connected') {
+            window.clearTimeout(fallbackTimer);
+          } else if (nextPc.connectionState === 'failed') {
+            triggerWsFallback();
+          }
+        };
+
+        try {
+          await nextPc.setRemoteDescription({ type: 'offer', sdp: msg.sdp });
+          for (const cand of pendingIce.splice(0)) {
+            await nextPc.addIceCandidate(cand).catch(() => undefined);
+          }
+          const answer = await nextPc.createAnswer();
+          const tunedAnswer = answer.sdp
+            ? tuneSdpForQuality(answer.sdp, MAX_RTC_BITRATE_BPS)
+            : answer.sdp;
+          await nextPc.setLocalDescription({ type: 'answer', sdp: tunedAnswer });
+          conn?.sendSignal({ kind: 'answer', sdp: tunedAnswer });
+        } catch {
+          triggerWsFallback();
+        }
+        return;
+      }
+
+      if (kind === 'ice' && msg.candidate && typeof msg.candidate === 'object') {
+        const cand = msg.candidate as RTCIceCandidateInit;
+        if (pc?.remoteDescription) {
+          await pc.addIceCandidate(cand).catch(() => undefined);
+        } else {
+          pendingIce.push(cand);
+        }
+      }
+    };
+
+    conn = new Connection(
+      { url: wsUrl(), viewerToken: token },
+      {
+        onPacket: (p) => {
+          if (p.header.type === MessageType.Signal) {
+            void handleSignal(p.payload);
+            return;
+          }
+          // Se o transmissor já está enviando mídia WebCodecs (ex.: app desktop), usa modo WS direto.
+          if (p.header.type === MessageType.VideoInit && modeRef.current === 'rtc' && !pc) {
+            fallbackRequested = true;
+            window.clearTimeout(fallbackTimer);
+            modeRef.current = 'ws';
+            setMode('ws');
+          }
+          if (modeRef.current === 'ws') {
+            player.handle(p);
+          }
+        },
+        onConnected: () => {
+          player.reset();
+          startRtcJoin();
+        },
+        onStatus: (s) => setStatus(s),
+      },
+    );
+
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      if (modeRef.current === 'rtc' && pc) {
+        void pc.getStats().then((report) => {
+          let width = video.videoWidth || 0;
+          let height = video.videoHeight || 0;
+          let fps = 0;
+          let bytesReceived = 0;
+          let dropped = 0;
+          let rttMs: number | null = null;
+          let jitterMs: number | null = null;
+
+          report.forEach((stat) => {
+            if (stat.type === 'inbound-rtp' && (stat as RTCInboundRtpStreamStats).kind === 'video') {
+              const s = stat as RTCInboundRtpStreamStats & {
+                frameWidth?: number;
+                frameHeight?: number;
+                framesPerSecond?: number;
+                framesDropped?: number;
+                jitterBufferDelay?: number;
+                jitterBufferEmittedCount?: number;
+              };
+              if (s.frameWidth) width = s.frameWidth;
+              if (s.frameHeight) height = s.frameHeight;
+              if (typeof s.framesPerSecond === 'number') fps = s.framesPerSecond;
+              bytesReceived += s.bytesReceived ?? 0;
+              dropped = s.framesDropped ?? 0;
+              if (s.jitterBufferDelay && s.jitterBufferEmittedCount) {
+                jitterMs = (s.jitterBufferDelay / s.jitterBufferEmittedCount) * 1000;
+              }
+            } else if (stat.type === 'candidate-pair') {
+              const p = stat as RTCIceCandidatePairStats;
+              if (p.state === 'succeeded' && typeof p.currentRoundTripTime === 'number') {
+                rttMs = p.currentRoundTripTime * 1000;
+              }
+            }
+          });
+
+          const now = performance.now();
+          let bitrateKbps = 0;
+          if (prevStatsAt > 0 && now > prevStatsAt && bytesReceived >= prevBytes) {
+            bitrateKbps = ((bytesReceived - prevBytes) * 8) / (now - prevStatsAt);
+          }
+          prevBytes = bytesReceived;
+          prevStatsAt = now;
+
+          onStatsRef.current?.(streamId, {
+            resolution: width > 0 && height > 0 ? `${width}×${height} UDP` : null,
+            decodedFps: fps,
+            bitrateKbps,
+            latencyMs: jitterMs !== null && rttMs !== null ? rttMs / 2 + jitterMs : rttMs,
+            rttMs,
+            dropped,
+            audioSupported: true,
+          });
+        }).catch(() => undefined);
+        return;
+      }
+
+      const st = player.stats;
+      const init = player.videoInit;
+      onStatsRef.current?.(streamId, {
+        resolution: init ? `${init.codedWidth}×${init.codedHeight}@${init.framerate}` : null,
+        decodedFps: st.decoded.rate(),
+        bitrateKbps: (st.bytes.sumPerSecond() * 8) / 1000,
+        latencyMs: player.latencySummary().p95,
+        rttMs: conn?.rttMs() ?? null,
+        dropped: st.framesDropped,
+        audioSupported: player.audioSupported,
+      });
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+      conn?.sendSignal({ kind: 'rtc_leave' });
+      closeRtc();
+      conn?.close();
+      player.close();
+      playerRef.current = null;
+    };
+  }, [token, streamId]);
+
+  // Atualiza áudio/volume dinamicamente em ambos os modos (WebRTC <video> e fallback WebCodecs).
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video) {
+      video.volume = volume;
+      video.muted = !(audioActive && audioUnlocked);
+      if (audioActive && audioUnlocked && video.srcObject) {
+        void video.play().catch(() => undefined);
+      }
+    }
+    const player = playerRef.current;
+    if (!player) return;
+    player.setVolume(audioActive ? volume : 0);
+    if (audioActive && audioUnlocked) {
+      void player.enableAudio();
+    }
+  }, [audioActive, audioUnlocked, volume]);
+
+  return (
+    <div
+      className={`stream-tile ${inGrid ? 'is-grid' : 'is-single'}`}
+      role="button"
+      tabIndex={0}
+      aria-label={inGrid ? `Assistir somente ${label}` : `Live de ${label}`}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+    >
+      <video ref={videoRef} className="stage-media" playsInline autoPlay hidden={mode !== 'rtc'} />
+      <canvas ref={canvasRef} className="stage-media" hidden={mode !== 'ws'} />
+
+      {!hasFrame && (
+        <div className="tile-loading">
+          <span>{status === 'conectado' ? `Carregando imagem de ${label}…` : `Conectando a ${label}…`}</span>
+        </div>
+      )}
+
+      {inGrid && (
+        <div className="tile-bar">
+          <span className="tile-label">
+            <span className="dot-y" />
+            <span>{label}</span>
+          </span>
+          <button
+            type="button"
+            className={`tile-audio-btn ${audioActive && audioUnlocked ? 'active' : ''}`}
+            title={audioActive && audioUnlocked ? 'Áudio ativo nesta live' : `Ouvir áudio de ${label}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectAudio();
+            }}
+          >
+            {audioActive && audioUnlocked ? (
+              <Volume2 size={13} strokeWidth={2} />
+            ) : (
+              <VolumeX size={13} strokeWidth={2} />
+            )}
+            <span>{audioActive && audioUnlocked ? 'Áudio' : 'Mudo'}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

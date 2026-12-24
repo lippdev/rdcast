@@ -8,6 +8,7 @@ pub mod api;
 pub mod config;
 pub mod discord;
 pub mod entitlement;
+pub mod hub;
 pub mod metrics;
 pub mod pairing;
 pub mod ratelimit;
@@ -79,6 +80,7 @@ impl Relay {
             started: Instant::now(),
         });
         relay.restore_rooms();
+        hub::ensure_default_room(&relay);
         relay
     }
 
@@ -154,11 +156,18 @@ impl Relay {
             .cloned()
     }
 
-    fn insert_room(&self, room: Arc<LiveRoom>) {
+    pub(crate) fn insert_room(&self, room: Arc<LiveRoom>) {
         self.rooms
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .insert(room.id.clone(), room);
+    }
+
+    pub(crate) fn room_count(&self) -> usize {
+        self.rooms
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 
     /// Encerra a sala: espectadores e transmissor são desconectados.
@@ -185,6 +194,19 @@ impl Relay {
             .collect()
     }
 
+    pub(crate) fn live_rooms_matching(
+        &self,
+        pred: impl Fn(&str) -> bool,
+    ) -> Vec<Arc<LiveRoom>> {
+        self.rooms
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(k, _)| pred(k))
+            .map(|(_, v)| v.clone())
+            .collect()
+    }
+
     pub fn metrics_snapshot(&self) -> metrics::Snapshot {
         let rooms = self.live_rooms();
         let live = rooms.iter().filter(|r| r.is_live()).count();
@@ -200,7 +222,15 @@ impl Relay {
             self.close_room(&id, "ttl expirado");
         }
         for room in self.live_rooms() {
-            if room.tick(now, self.config.publisher_grace, self.config.room_idle_ttl) {
+            let (grace, idle_ttl) = if hub::is_stream_room(&room.id) {
+                (
+                    std::time::Duration::from_secs(8),
+                    std::time::Duration::from_secs(15),
+                )
+            } else {
+                (self.config.publisher_grace, self.config.room_idle_ttl)
+            };
+            if room.tick(now, grace, idle_ttl) && !hub::is_hub_room(&room.id) {
                 self.close_room(&room.id, "ociosa");
             }
         }
@@ -230,6 +260,7 @@ pub fn router(relay: Arc<Relay>) -> Router {
 /// Router com a integração Discord explícita (testes usam uma API simulada).
 pub fn router_with_discord(relay: Arc<Relay>, discord: Option<discord::DiscordConfig>) -> Router {
     let discord_routes = discord::router(Arc::clone(&relay), discord);
+    let hub_routes = hub::router(Arc::clone(&relay));
     let static_dir = relay.config.static_dir.clone();
     let api = Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -250,6 +281,7 @@ pub fn router_with_discord(relay: Arc<Relay>, discord: Option<discord::DiscordCo
         .route("/api/rooms/{id}/revoke", post(api::revoke))
         .route("/api/rooms/{id}/share", post(api::share))
         .with_state(relay)
+        .merge(hub_routes)
         .merge(discord_routes);
     match static_dir {
         Some(dir) => web::with_player(api, &dir),

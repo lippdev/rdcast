@@ -11,6 +11,8 @@ export const MessageType = {
   Ping: 0x10,
   Pong: 0x11,
   KeyframeRequest: 0x12,
+  /** Servidor → transmissor: espectadores com atraso/perda; reduza bitrate/qualidade. */
+  Congestion: 0x13,
   StreamEnd: 0x20,
   StreamPaused: 0x21,
   Auth: 0x30,
@@ -22,6 +24,8 @@ export const MessageType = {
   ShareChanged: 0x22,
   /** Servidor → transmissor: outro participante assumiu o compartilhamento. */
   PublisherReplaced: 0x23,
+  /** Sinalização WebRTC (SDP offer/answer, ICE candidates) entre transmissor e espectador. */
+  Signal: 0x50,
 } as const;
 
 /** Um participante ativo (`Participant` em crates/protocol/src/messages.rs). */
@@ -110,13 +114,27 @@ export function decodePacket(buffer: ArrayBuffer): Packet | null {
 }
 
 export function encodePacket(type: MessageType, streamId: number, sequence: number, payload?: Uint8Array): ArrayBuffer {
+  return encodeMediaPacket(type, 0, streamId, sequence, 0, 0, payload);
+}
+
+export function encodeMediaPacket(
+  type: MessageType,
+  flags: number,
+  streamId: number,
+  sequence: number,
+  ptsUs: number,
+  sentAtUs: number,
+  payload?: Uint8Array,
+): ArrayBuffer {
   const buffer = new ArrayBuffer(HEADER_LEN + (payload?.byteLength ?? 0));
   const view = new DataView(buffer);
   view.setUint8(0, VERSION);
   view.setUint8(1, type);
+  view.setUint16(2, flags, true);
   view.setUint32(4, streamId, true);
   view.setUint32(8, sequence, true);
-  writeU64(view, 20, 0);
+  writeU64(view, 12, Math.max(0, Math.floor(ptsUs)));
+  writeU64(view, 20, Math.max(0, Math.floor(sentAtUs)));
   if (payload) new Uint8Array(buffer, HEADER_LEN).set(payload);
   return buffer;
 }

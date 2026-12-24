@@ -144,6 +144,8 @@ struct PublisherSlot {
     token_nonce: String,
     name: Option<String>,
     keyframe_tx: mpsc::Sender<()>,
+    congestion_tx: mpsc::Sender<()>,
+    signal_tx: mpsc::Sender<Bytes>,
     kick: Option<oneshot::Sender<Kick>>,
 }
 
@@ -161,11 +163,21 @@ struct Inner {
     gop: GopCache,
     last_activity: Instant,
     last_keyframe_request: Option<Instant>,
+    last_congestion_notice: Option<Instant>,
+    /// Sessões de espectadores que reportaram atraso recentemente (para ABR).
+    lagging_viewers: HashMap<String, Instant>,
+    /// Canais diretos de sinalização WebRTC por sessão de espectador.
+    viewer_signals: HashMap<String, mpsc::Sender<Bytes>>,
 }
 
 /// O que um transmissor recém-conectado recebe.
 pub struct PublisherLease {
     pub keyframe_rx: mpsc::Receiver<()>,
+    /// Disparado quando espectadores estão sofrendo atraso/perda e o transmissor
+    /// deve reduzir bitrate/qualidade dinamicamente.
+    pub congestion_rx: mpsc::Receiver<()>,
+    /// Mensagens de sinalização WebRTC encaminhadas de espectadores.
+    pub signal_rx: mpsc::Receiver<Bytes>,
     /// Disparado quando outra conexão assume o lugar (mesmo token ou troca de
     /// participante). Erro: a vaga foi removida (sala encerrada).
     pub kicked: oneshot::Receiver<Kick>,
@@ -273,6 +285,9 @@ impl LiveRoom {
                 gop: GopCache::new(gop_bytes),
                 last_activity: Instant::now(),
                 last_keyframe_request: None,
+                last_congestion_notice: None,
+                lagging_viewers: HashMap::new(),
+                viewer_signals: HashMap::new(),
             }),
             tx,
             closed,
@@ -381,12 +396,16 @@ impl LiveRoom {
             inner.last_nonce = Some(identity.nonce.clone());
         }
         let (keyframe_tx, keyframe_rx) = mpsc::channel(1);
+        let (congestion_tx, congestion_rx) = mpsc::channel(1);
+        let (signal_tx, signal_rx) = mpsc::channel(64);
         let (kick, kicked) = oneshot::channel();
         inner.publisher = Some(PublisherSlot {
             session_id: session_id.to_owned(),
             token_nonce: identity.nonce.clone(),
             name: identity.name.clone(),
             keyframe_tx,
+            congestion_tx,
+            signal_tx,
             kick: Some(kick),
         });
         inner.state = RoomState::Live;
@@ -394,6 +413,8 @@ impl LiveRoom {
         inner.gop.clear();
         inner.last_activity = Instant::now();
         inner.last_keyframe_request = None;
+        inner.last_congestion_notice = None;
+        inner.lagging_viewers.clear();
         if new_sharer {
             let info = ShareInfo {
                 name: identity.name.clone(),
@@ -403,6 +424,8 @@ impl LiveRoom {
         }
         Ok(PublisherLease {
             keyframe_rx,
+            congestion_rx,
+            signal_rx,
             kicked,
         })
     }
@@ -526,6 +549,100 @@ impl LiveRoom {
             inner.last_keyframe_request = Some(now);
         }
         sent
+    }
+
+    /// Registra atraso/descarte de quadros em um espectador e sinaliza
+    /// congestionamento ao transmissor (no máximo 1 aviso a cada 1,5 s) quando
+    /// o grupo é pequeno (<= 3 espectadores) ou >= 35% dos espectadores estão
+    /// sofrendo atraso simultaneamente.
+    pub fn report_viewer_congestion(&self, viewer_session: &str, now: Instant) -> bool {
+        const WINDOW: Duration = Duration::from_secs(3);
+        const COOLDOWN: Duration = Duration::from_millis(1500);
+
+        let mut inner = self.inner();
+        inner
+            .lagging_viewers
+            .retain(|_, ts| now.saturating_duration_since(*ts) <= WINDOW);
+        inner
+            .lagging_viewers
+            .insert(viewer_session.to_owned(), now);
+
+        let total = self.viewers.load(Ordering::Relaxed).max(1);
+        let lagging = inner.lagging_viewers.len();
+        let should_notify = total <= 3 || lagging.saturating_mul(100) >= total.saturating_mul(35);
+        if !should_notify {
+            return false;
+        }
+        if inner
+            .last_congestion_notice
+            .is_some_and(|t| now.saturating_duration_since(t) < COOLDOWN)
+        {
+            return false;
+        }
+        let Some(p) = &inner.publisher else {
+            return false;
+        };
+        let sent = p.congestion_tx.try_send(()).is_ok();
+        if sent {
+            inner.last_congestion_notice = Some(now);
+        }
+        sent
+    }
+
+    /// Registra o canal de sinalização WebRTC de um espectador.
+    pub fn register_viewer_signal(&self, session_id: &str) -> mpsc::Receiver<Bytes> {
+        let (tx, rx) = mpsc::channel(64);
+        self.inner()
+            .viewer_signals
+            .insert(session_id.to_owned(), tx);
+        rx
+    }
+
+    /// Remove o canal de sinalização WebRTC do espectador ao desconectar.
+    pub fn unregister_viewer_signal(&self, session_id: &str) {
+        self.inner().viewer_signals.remove(session_id);
+    }
+
+    /// Encaminha sinalização WebRTC de um espectador para o transmissor,
+    /// anexando `"from": session_id` no objeto JSON.
+    pub fn send_signal_to_publisher(&self, from_session: &str, payload: &[u8]) {
+        let Ok(mut val) = serde_json::from_slice::<serde_json::Value>(payload) else {
+            return;
+        };
+        let Some(obj) = val.as_object_mut() else {
+            return;
+        };
+        obj.insert(
+            "from".to_owned(),
+            serde_json::Value::String(from_session.to_owned()),
+        );
+        let Ok(body) = serde_json::to_vec(&val) else {
+            return;
+        };
+        let Ok(pkt) = encode(&Header::new(MessageType::Signal, 0), &body) else {
+            return;
+        };
+        let inner = self.inner();
+        if let Some(p) = &inner.publisher {
+            let _ = p.signal_tx.try_send(pkt);
+        }
+    }
+
+    /// Encaminha sinalização WebRTC do transmissor para o espectador indicado em `"to"`.
+    pub fn send_signal_to_viewer(&self, payload: &[u8]) {
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(payload) else {
+            return;
+        };
+        let Some(to) = val.get("to").and_then(|v| v.as_str()) else {
+            return;
+        };
+        let Ok(pkt) = encode(&Header::new(MessageType::Signal, 0), payload) else {
+            return;
+        };
+        let inner = self.inner();
+        if let Some(tx) = inner.viewer_signals.get(to) {
+            let _ = tx.try_send(pkt);
+        }
     }
 
     /// Manutenção periódica: encerra a pausa após o período de tolerância.

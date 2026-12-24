@@ -29,7 +29,7 @@ const MAX_INVITE_USES: u32 = 100;
 const MIN_INVITE_TTL: u64 = 60;
 const MAX_INVITE_TTL: u64 = 7 * 24 * 3600;
 
-pub struct ApiError(StatusCode, ErrorCode, &'static str);
+pub struct ApiError(pub StatusCode, pub ErrorCode, pub &'static str);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -583,8 +583,22 @@ pub async fn revoke(
     }))
 }
 
-pub async fn metrics(State(relay): State<Arc<Relay>>) -> Json<metrics::Snapshot> {
-    Json(relay.metrics_snapshot())
+pub async fn metrics(
+    State(relay): State<Arc<Relay>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> ApiResult<Json<metrics::Snapshot>> {
+    if let Some(expected) = relay.config.hub_key.as_deref() {
+        let local_direct = peer.ip().is_loopback() && !headers.contains_key("x-forwarded-for");
+        if !local_direct {
+            let given = bearer(&headers).unwrap_or_default();
+            if !constant_time_eq(given.as_bytes(), expected.as_bytes()) {
+                metrics::inc(&relay.metrics.auth_failures);
+                return Err(unauthorized());
+            }
+        }
+    }
+    Ok(Json(relay.metrics_snapshot()))
 }
 
 /// Prefixo exclusivo. IDs de salas clássicas têm 16 caracteres aleatórios.

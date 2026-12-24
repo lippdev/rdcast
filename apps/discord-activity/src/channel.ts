@@ -80,7 +80,7 @@ function watch() {
       display('Sem imagem');
       notice.textContent = player.videoInit
         ? 'O vídeo parou. Tentando retomar…'
-        : 'O transmissor está conectado, mas ainda não enviou vídeo. Verifique a captura no Vellcast.';
+        : 'O transmissor está conectado, mas ainda não enviou vídeo. Verifique a captura no RdCast.';
       connection.requestKeyframe();
     }
   }, 2000);

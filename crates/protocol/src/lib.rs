@@ -14,8 +14,8 @@ pub const VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 28;
 /// Tamanho máximo de uma mensagem (cabeçalho + payload).
 pub const MAX_MESSAGE_LEN: usize = 4 * 1024 * 1024;
-/// Tamanho máximo de mensagens enviadas pelo cliente espectador.
-pub const MAX_CLIENT_MESSAGE_LEN: usize = 1024;
+/// Tamanho máximo de mensagens enviadas pelo cliente espectador (comporta SDP WebRTC).
+pub const MAX_CLIENT_MESSAGE_LEN: usize = 16 * 1024;
 /// Tamanho máximo de uma mensagem `Auth` (o token cabe com folga).
 pub const MAX_AUTH_MESSAGE_LEN: usize = 2048;
 
@@ -37,6 +37,9 @@ pub enum MessageType {
     Pong = 0x11,
     /// Cliente → servidor: pede um keyframe.
     KeyframeRequest = 0x12,
+    /// Servidor → transmissor: espectadores em atraso/perda; reduza bitrate/qualidade.
+    /// Clientes antigos ignoram este tipo.
+    Congestion = 0x13,
     /// Transmissão encerrada.
     StreamEnd = 0x20,
     /// Servidor → espectador: o transmissor caiu; a sala aguarda a reconexão.
@@ -58,6 +61,8 @@ pub enum MessageType {
     /// (payload JSON [`messages::ShareInfo`]). Segue-se `Error` com
     /// `publisher_exists` e o fechamento da conexão.
     PublisherReplaced = 0x23,
+    /// Sinalização WebRTC (SDP offer/answer, ICE candidates) entre transmissor e espectador.
+    Signal = 0x50,
 }
 
 impl TryFrom<u8> for MessageType {
@@ -72,6 +77,7 @@ impl TryFrom<u8> for MessageType {
             0x10 => Self::Ping,
             0x11 => Self::Pong,
             0x12 => Self::KeyframeRequest,
+            0x13 => Self::Congestion,
             0x20 => Self::StreamEnd,
             0x21 => Self::StreamPaused,
             0x30 => Self::Auth,
@@ -80,6 +86,7 @@ impl TryFrom<u8> for MessageType {
             0x40 => Self::Presence,
             0x22 => Self::ShareChanged,
             0x23 => Self::PublisherReplaced,
+            0x50 => Self::Signal,
             other => return Err(DecodeError::UnknownType(other)),
         })
     }
@@ -281,8 +288,8 @@ mod tests {
     #[test]
     fn all_types_roundtrip() {
         for code in [
-            0x01u8, 0x02, 0x03, 0x04, 0x10, 0x11, 0x12, 0x20, 0x21, 0x30, 0x31, 0x32, 0x40, 0x01u8,
-            0x02, 0x03, 0x04, 0x10, 0x11, 0x12, 0x20, 0x21, 0x30, 0x31, 0x32, 0x22, 0x23,
+            0x01u8, 0x02, 0x03, 0x04, 0x10, 0x11, 0x12, 0x13, 0x20, 0x21, 0x30, 0x31, 0x32, 0x40,
+            0x22, 0x23, 0x50,
         ] {
             let kind = MessageType::try_from(code).expect("tipo conhecido");
             assert_eq!(kind as u8, code);

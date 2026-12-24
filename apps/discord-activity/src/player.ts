@@ -8,8 +8,21 @@
 import { Flags, MessageType, type Packet } from './protocol';
 import { Window, mean, nowMs, percentile } from './metrics';
 
-/** Quadros pendentes no decoder acima disso disparam descarte até o próximo keyframe. */
-const MAX_DECODE_QUEUE = 4;
+/**
+ * Quadros pendentes no decoder acima disso disparam descarte até o próximo keyframe.
+ * Valor de 24 (~400 ms a 60 fps) absorve retransmissões de 1-2 RTTs TCP (~155-310 ms)
+ * sem jogar o GOP fora nem disparar tempestade de KeyframeRequest.
+ */
+const MAX_DECODE_QUEUE = 24;
+/** Limite máximo de quadros decodificados na fila de apresentação (~500 ms a 60 fps). */
+const MAX_RENDER_QUEUE = 30;
+/**
+ * Jitter buffer de vídeo (ms): na rota Brasil ↔ EUA (~155 ms de RTT), 1 retransmissão TCP
+ * trava a entrega por ~160-300 ms (Head-of-Line blocking). 260 ms absorve 1-2 RTTs mantendo
+ * 60 fps contínuos sem congelamento perceptível.
+ */
+const VIDEO_BUFFER_MIN_MS = 260;
+const VIDEO_BUFFER_MAX_MS = 380;
 /**
  * Ao entrar, o relay envia de uma vez o GOP em cache (até ~1 s de vídeo) para
  * a imagem aparecer na hora. Nessa janela a fila do decoder cresce de propósito
@@ -17,10 +30,10 @@ const MAX_DECODE_QUEUE = 4;
  */
 const CATCH_UP_WINDOW_MS = 1500;
 const CATCH_UP_MAX_QUEUE = 120;
-/** Jitter buffer de áudio (s). */
-const AUDIO_LEAD_S = 0.06;
+/** Jitter buffer de áudio (s) — sincronizado com VIDEO_BUFFER_MIN_MS (260 ms). */
+const AUDIO_LEAD_S = 0.26;
 /** Áudio agendado além disso é considerado atrasado e o relógio é reiniciado. */
-const AUDIO_MAX_AHEAD_S = 0.3;
+const AUDIO_MAX_AHEAD_S = 0.65;
 /** Limite de PTS rastreados para o cálculo de latência. */
 const MAX_PENDING_PTS = 120;
 /** Reinicializações do decoder após erro antes de desistir. */
@@ -58,6 +71,12 @@ export class Player {
   private waitingKeyframe = true;
   private catchUpUntil = 0;
   private sentAtByPts = new Map<number, number>();
+  private renderQueue: { frame: VideoFrame; ptsMs: number; sentAt: number | undefined }[] = [];
+  private renderRaf = 0;
+  private clockAnchorLocalMs: number | null = null;
+  private clockAnchorPtsMs = 0;
+  private playoutDelayMs = VIDEO_BUFFER_MIN_MS;
+  private lastUnderrunMs = 0;
   private ctx2d: CanvasRenderingContext2D | null;
   private volume = 0.8;
 
@@ -82,7 +101,8 @@ export class Player {
     private readonly canvas: HTMLCanvasElement,
     private readonly hooks: PlayerHooks,
   ) {
-    this.ctx2d = canvas.getContext('2d', { alpha: false, desynchronized: true });
+    // Sem `desynchronized: true`: no Chrome/Windows (ANGLE D3D11) isso gera artefatos brancos e tearing.
+    this.ctx2d = canvas.getContext('2d', { alpha: false });
   }
 
   handle(packet: Packet): void {
@@ -137,8 +157,6 @@ export class Player {
     });
     this.video.configure(config);
     this.waitingKeyframe = true;
-    this.canvas.width = init.codedWidth;
-    this.canvas.height = init.codedHeight;
   }
 
   private onVideoFrame({ header, payload }: Packet): void {
@@ -174,27 +192,114 @@ export class Player {
   }
 
   private renderFrame(frame: VideoFrame): void {
-    const now = nowMs();
     const sentAt = this.sentAtByPts.get(frame.timestamp);
     if (sentAt !== undefined) {
       this.sentAtByPts.delete(frame.timestamp);
-      const sentLocal = this.hooks.serverToLocalMs(sentAt);
-      if (sentLocal !== null) {
-        const latency = now - sentLocal;
-        this.stats.latency.push(latency, now);
-        this.stats.lastLatency = latency;
+    }
+    const ptsMs = frame.timestamp / 1000;
+
+    // Com a aba oculta, não acumula quadros em memória nem trava o retorno.
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.lastVideoPtsUs = frame.timestamp;
+      this.stats.decoded.push(1, nowMs());
+      this.stats.framesDecoded++;
+      frame.close();
+      return;
+    }
+
+    const now = performance.now();
+    // Ancora ou re-ancora o relógio de apresentação no primeiro quadro ou após pausa/descontinuidade.
+    if (this.clockAnchorLocalMs === null) {
+      this.clockAnchorLocalMs = now;
+      this.clockAnchorPtsMs = ptsMs;
+    } else {
+      const expectedPtsMs = this.clockAnchorPtsMs + (now - this.clockAnchorLocalMs);
+      const driftMs = ptsMs - expectedPtsMs;
+      if (Math.abs(driftMs) > 450) {
+        // Pausa longa de tela estática ou reconfiguração do encoder: reancora sem travar.
+        this.clockAnchorLocalMs = now;
+        this.clockAnchorPtsMs = ptsMs;
+      } else if (driftMs > 20) {
+        // Relógio do emissor ligeiramente adiantado (ou rajada recuperada): acompanha suave.
+        this.clockAnchorPtsMs += driftMs * 0.15;
       }
     }
-    if (this.canvas.width !== frame.displayWidth || this.canvas.height !== frame.displayHeight) {
-      this.canvas.width = frame.displayWidth;
-      this.canvas.height = frame.displayHeight;
+
+    this.renderQueue.push({ frame, ptsMs, sentAt });
+    while (this.renderQueue.length > MAX_RENDER_QUEUE) {
+      const dropped = this.renderQueue.shift();
+      dropped?.frame.close();
     }
-    this.ctx2d?.drawImage(frame, 0, 0);
-    this.lastVideoPtsUs = frame.timestamp;
-    this.stats.decoded.push(1, now);
-    this.stats.framesDecoded++;
-    frame.close();
-    if (this.ctx2d) this.hooks.onFrameRendered?.();
+
+    if (!this.renderRaf) {
+      this.renderRaf = requestAnimationFrame((ts) => this.drainRenderQueue(ts));
+    }
+  }
+
+  private drainRenderQueue(rafNow: number): void {
+    this.renderRaf = 0;
+    if (this.renderQueue.length === 0 || this.clockAnchorLocalMs === null) return;
+
+    const playheadPtsMs =
+      this.clockAnchorPtsMs + (rafNow - this.clockAnchorLocalMs) - this.playoutDelayMs;
+
+    // Escolhe o quadro mais recente cujo PTS já venceu (respeita 60 fps mesmo em monitores 144/240 Hz).
+    let chosen: { frame: VideoFrame; ptsMs: number; sentAt: number | undefined } | null = null;
+    while (this.renderQueue.length > 0 && this.renderQueue[0].ptsMs <= playheadPtsMs) {
+      chosen?.frame.close();
+      chosen = this.renderQueue.shift()!;
+    }
+
+    if (chosen) {
+      const { frame, sentAt } = chosen;
+      const now = nowMs();
+
+      if (sentAt !== undefined) {
+        const sentLocal = this.hooks.serverToLocalMs(sentAt);
+        if (sentLocal !== null) {
+          const latency = now - sentLocal;
+          this.stats.latency.push(latency, now);
+          this.stats.lastLatency = latency;
+        }
+      }
+      if (this.canvas.width !== frame.displayWidth || this.canvas.height !== frame.displayHeight) {
+        this.canvas.width = frame.displayWidth;
+        this.canvas.height = frame.displayHeight;
+      }
+      this.ctx2d?.drawImage(frame, 0, 0);
+      this.lastVideoPtsUs = frame.timestamp;
+      this.stats.decoded.push(1, now);
+      this.stats.framesDecoded++;
+      frame.close();
+      if (this.ctx2d) this.hooks.onFrameRendered?.();
+
+      // Se a fila secou logo após desenhar e o próximo quadro atrasar, expande o buffer;
+      // se passou 6s estável sem secar, volta suavemente para VIDEO_BUFFER_MIN_MS.
+      if (this.renderQueue.length === 0 && rafNow - this.lastUnderrunMs > 800) {
+        this.lastUnderrunMs = rafNow;
+        this.playoutDelayMs = Math.min(VIDEO_BUFFER_MAX_MS, this.playoutDelayMs + 25);
+      } else if (this.renderQueue.length > 0 && rafNow - this.lastUnderrunMs > 6000) {
+        this.playoutDelayMs = Math.max(VIDEO_BUFFER_MIN_MS, this.playoutDelayMs - 2);
+      }
+    }
+
+    if (this.renderQueue.length > 0) {
+      this.renderRaf = requestAnimationFrame((ts) => this.drainRenderQueue(ts));
+    }
+  }
+
+  private clearRenderQueue(): void {
+    if (this.renderRaf) {
+      cancelAnimationFrame(this.renderRaf);
+      this.renderRaf = 0;
+    }
+    while (this.renderQueue.length > 0) {
+      this.renderQueue.shift()?.frame.close();
+    }
+    this.clockAnchorLocalMs = null;
+    this.clockAnchorPtsMs = 0;
+    this.playoutDelayMs = VIDEO_BUFFER_MIN_MS;
+    this.lastUnderrunMs = 0;
   }
 
   private configureAudio(init: AudioInit): void {
@@ -309,6 +414,7 @@ export class Player {
 
   /** Descarta o estado de decodificação (nova conexão ou nova transmissão). */
   reset(): void {
+    this.clearRenderQueue();
     this.video?.close();
     this.audio?.close();
     this.video = null;
