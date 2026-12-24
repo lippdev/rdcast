@@ -43,7 +43,12 @@ jobs:
           try {
             Start-Sleep 8
             $tray.Refresh()
-            if ($tray.HasExited -or $tray.MainWindowHandle) { throw 'Tray mode failed' }
+            # winit can expose an internal Thread Event Target HWND even when hidden.
+            $log = Get-ChildItem "$env:LOCALAPPDATA/Next Estudios/RdCast" -Recurse -Filter vellcast-desktop.log | Select-Object -First 1
+            if (!$log) { throw 'Missing startup log' }
+            $startup = Get-Content $log.FullName | Select-String 'estado inicial da janela'
+            Write-Output $startup
+            if ($tray.HasExited -or $tray.MainWindowTitle -eq 'RdCast' -or "$startup" -notmatch 'start_hidden=true.*tray_ok=true') { throw 'Tray mode failed' }
             $cpu = $tray.TotalProcessorTime.TotalSeconds
             Start-Sleep 10
             $tray.Refresh()
