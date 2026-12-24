@@ -239,6 +239,11 @@ pub(crate) fn round_window(w: &winit::window::Window) {
     // SAFETY: called from the window thread with a live handle. The OS owns
     // the region on success. On failure we still own it and must release it.
     unsafe {
+        // A maximized window must cover the entire work area.
+        if w.is_maximized() {
+            let _ = SetWindowRgn(hwnd, None, true);
+            return;
+        }
         let region = CreateRoundRectRgn(
             0,
             0,

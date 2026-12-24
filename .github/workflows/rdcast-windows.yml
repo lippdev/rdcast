@@ -102,6 +102,8 @@ jobs:
             Start-Sleep 13
             $player.Refresh()
             Get-Content $log.FullName | Select-Object -Last 12
+            $outlines = @(Select-String -Path $log.FullName -SimpleMatch 'viewer outline ok')
+            if ($outlines.Count -ne 5) { throw 'Viewer window clipping failed' }
             if ($player.HasExited -or !$player.Responding -or !(Select-String -Path $log.FullName -SimpleMatch 'viewer pip roundtrip ok')) { throw 'WebView2 player smoke failed' }
           } finally {
             if (!$player.HasExited) { $player.Kill() }

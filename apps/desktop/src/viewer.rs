@@ -6,9 +6,10 @@ use crate::{
 use slint::{
     ComponentHandle,
     winit_030::{
-        WinitWindowAccessor,
+        EventResult, WinitWindowAccessor,
         winit::{
             dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
+            event::WindowEvent,
             window::{ResizeDirection, WindowLevel},
         },
     },
@@ -90,7 +91,13 @@ fn command(ui: &AppWindow, cmd: &str) {
                         }
                     }
                 }
-                "maximize" => w.set_maximized(!w.is_maximized()),
+                "maximize" => {
+                    w.set_maximized(!w.is_maximized());
+                    crate::repaint::round_window(w);
+                }
+                "check-rounded" | "check-maximized" if p.smoke => {
+                    verify_outline(w, cmd == "check-maximized");
+                }
                 "minimize" => w.set_minimized(true),
                 "move" => {
                     let _ = w.drag_window();
@@ -141,6 +148,16 @@ async fn attach(ui: &AppWindow, room: Option<&SavedRoom>) -> anyhow::Result<()> 
         let _ = weak.upgrade_in_event_loop(|ui| back(&ui));
         slint::CloseRequestResponse::KeepWindowShown
     });
+    // Clip the parent HWND so the WebView and the video share the same outline.
+    window.window().on_winit_window_event(|window, event| {
+        if matches!(
+            event,
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            window.with_winit_window(crate::repaint::round_window);
+        }
+        EventResult::Propagate
+    });
     window.show()?;
     // Slint may defer native window creation until the next event loop iteration.
     let native = window.window().winit_window().await?;
@@ -151,6 +168,7 @@ async fn attach(ui: &AppWindow, room: Option<&SavedRoom>) -> anyhow::Result<()> 
     {
         native.set_outer_position(pos);
     }
+    crate::repaint::round_window(&native);
     let weak = ui.as_weak();
     let mut context = wry::WebContext::new(crate::paths::data_dir().map(|p| p.join("Player")));
     let mut builder = WebViewBuilder::new_with_web_context(&mut context)
@@ -177,7 +195,13 @@ async fn attach(ui: &AppWindow, room: Option<&SavedRoom>) -> anyhow::Result<()> 
             .with_url(url.clone())
             .with_navigation_handler(move |next| next == url);
     } else {
-        builder=builder.with_html("<script>for(const m of ['ready','pip','dock','back'])window.ipc.postMessage(m)</script>");
+        builder = builder.with_html(
+            r#"<script>
+          const steps = ['ready','check-rounded','pip','check-rounded','maximize',
+            'check-maximized','maximize','check-rounded','dock','check-rounded','back'];
+          steps.forEach((m,i) => setTimeout(() => window.ipc.postMessage(m), 350*i));
+        </script>"#,
+        );
     }
     let web = match builder.build(native.as_ref()) {
         Ok(web) => web,
@@ -210,4 +234,44 @@ async fn attach(ui: &AppWindow, room: Option<&SavedRoom>) -> anyhow::Result<()> 
         }
     });
     Ok(())
+}
+
+// Only used by the Windows smoke test, after the native resize events settle.
+#[allow(unsafe_code)]
+fn verify_outline(w: &slint::winit_030::winit::window::Window, maximized: bool) {
+    use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{
+        CreateRectRgn, DeleteObject, GetWindowRgn, HGDIOBJ, PtInRegion, RGN_ERROR,
+    };
+    let Ok(RawWindowHandle::Win32(h)) = w.window_handle().map(|h| h.as_raw()) else {
+        return;
+    };
+    let size = w.outer_size();
+    let (x, y) = (size.width as i32 - 1, size.height as i32 - 1);
+    // SAFETY: this runs on the owning UI thread. GetWindowRgn copies the
+    // region into our temporary handle, which we release after inspecting it.
+    let valid = unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        if region.is_invalid() {
+            return;
+        }
+        let kind = GetWindowRgn(HWND(h.hwnd.get() as *mut _), region);
+        let ok = if maximized {
+            kind == RGN_ERROR
+        } else {
+            kind != RGN_ERROR
+                && PtInRegion(region, x / 2, y / 2).as_bool()
+                && [(0, 0), (x, 0), (0, y), (x, y)]
+                    .iter()
+                    .all(|&(a, b)| !PtInRegion(region, a, b).as_bool())
+        };
+        let _ = DeleteObject(HGDIOBJ(region.0));
+        ok
+    };
+    if valid && w.is_maximized() == maximized {
+        tracing::info!(maximized, "viewer outline ok");
+    } else {
+        tracing::error!(maximized, valid, "unexpected viewer outline");
+    }
 }
