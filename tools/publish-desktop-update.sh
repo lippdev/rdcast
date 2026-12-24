@@ -69,11 +69,12 @@ pathlib.Path(out).write_text(json.dumps({
 }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 PY
 
-# Copia para o volume Docker `/data/updates` (read-only container fs, volume `/data` gravável pelo uid 10001).
-docker exec -u 0 rdcast-relay sh -c 'mkdir -p /data/updates && chown 10001:10001 /data/updates'
-docker cp "$PRIVATE_EXE" rdcast-relay:/data/updates/RdCast.exe.tmp
-docker cp "$MANIFEST_TMP" rdcast-relay:/data/updates/latest.json.tmp
-docker exec -u 0 rdcast-relay sh -c 'chown 10001:10001 /data/updates/RdCast.exe.tmp /data/updates/latest.json.tmp && chmod 644 /data/updates/RdCast.exe.tmp /data/updates/latest.json.tmp && mv /data/updates/RdCast.exe.tmp /data/updates/RdCast.exe && mv /data/updates/latest.json.tmp /data/updates/latest.json'
+# Escreve no volume Docker `/data/updates` como o usuário do container (uid 10001, dono de `/data`),
+# compatível com `read_only: true` e `cap_drop: [ALL]`.
+docker exec rdcast-relay sh -c 'mkdir -p /data/updates'
+docker exec -i rdcast-relay sh -c 'cat > /data/updates/RdCast.exe.tmp' < "$PRIVATE_EXE"
+docker exec -i rdcast-relay sh -c 'cat > /data/updates/latest.json.tmp' < "$MANIFEST_TMP"
+docker exec rdcast-relay sh -c 'mv /data/updates/RdCast.exe.tmp /data/updates/RdCast.exe && mv /data/updates/latest.json.tmp /data/updates/latest.json'
 
 echo "Publicado auto-update no relay:"
 echo "  Versão:  $VERSION"
