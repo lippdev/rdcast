@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
-  Copy,
+  Download,
   Laptop,
   LayoutGrid,
   Link2,
@@ -32,6 +32,7 @@ import {
   createHubRoom,
   deleteHubRoom,
   extractHubKeyFromHash,
+  fetchDesktopApp,
   fetchHub,
   joinHubRoom,
   loadDisplayName,
@@ -132,7 +133,7 @@ export function HubApp() {
   const [isPip, setIsPip] = useState(false);
   const [hudVisible, setHudVisible] = useState(false);
 
-  // Modal de conexão do app desktop
+  const [downloadingDesktop, setDownloadingDesktop] = useState(false);
   const [desktopModal, setDesktopModal] = useState<string | null>(null);
 
   const publisherRef = useRef<BrowserPublisher | null>(null);
@@ -580,6 +581,23 @@ export function HubApp() {
 
   const stopBroadcast = () => {
     publisherRef.current?.stop('Transmissão encerrada.');
+  };
+
+  const downloadDesktop = async () => {
+    if (!hubKey || downloadingDesktop) return;
+    setDownloadingDesktop(true);
+    try {
+      const file = await fetchDesktopApp(hubKey);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = 'RdCast.exe';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    } catch {
+      toast.error('Não foi possível baixar o RdCast. Tente novamente.');
+    } finally {
+      setDownloadingDesktop(false);
+    }
   };
 
   const openDesktopModal = () => {
@@ -1227,7 +1245,7 @@ export function HubApp() {
                       <button
                         type="button"
                         className="hud-btn"
-                        title="Conectar app desktop"
+                        title="Baixar app desktop"
                         onClick={() => void openDesktopModal()}
                       >
                         <Laptop size={15} strokeWidth={1.9} />
@@ -1783,9 +1801,9 @@ export function HubApp() {
             >
               <div className="modal-head">
                 <div>
-                  <h2 id="desktop-modal-title">Conectar App Desktop</h2>
+                  <h2 id="desktop-modal-title">RdCast para Windows</h2>
                   <p className="muted small">
-                    Sala <strong>{desktopModal}</strong> · RdCast Desktop
+                    <strong>{desktopModal}</strong> · Windows x64
                   </p>
                 </div>
                 <button
@@ -1799,13 +1817,21 @@ export function HubApp() {
               </div>
 
               <p>
-                No RdCast para Windows, clique em Colar link e entre na sala. Escolha a
-                janela ou o monitor e confirme em Iniciar transmissão.
+                Abra o <strong>RdCast.exe</strong>, confira a tela selecionada e clique em{' '}
+                <strong>Iniciar transmissão</strong>.
+              </p>
+              <p className="muted small">
+                O aplicativo já inclui o acesso ao grupo. Compartilhe o arquivo apenas com pessoas autorizadas.
               </p>
               <div className="modal-footer">
-                <button type="button" className="primary" onClick={() => void copyPrivateLink()}>
-                  <Copy size={16} />
-                  Copiar link privado
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={downloadingDesktop}
+                  onClick={() => void downloadDesktop()}
+                >
+                  <Download size={16} />
+                  {downloadingDesktop ? 'Baixando…' : 'Baixar para Windows'}
                 </button>
               </div>
             </motion.div>

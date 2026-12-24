@@ -110,7 +110,7 @@ export function saveDisplayName(name: string): void {
   }
 }
 
-async function hubFetch<T>(key: string, path: string, init: RequestInit = {}): Promise<T> {
+async function hubResponse(key: string, path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${key}`);
   if (init.body && !headers.has('Content-Type')) {
@@ -134,8 +134,22 @@ async function hubFetch<T>(key: string, path: string, init: RequestInit = {}): P
     }
     throw new HubApiError(res.status, code, msg);
   }
+  return res;
+}
+
+async function hubFetch<T>(key: string, path: string, init: RequestInit = {}): Promise<T> {
+  const res = await hubResponse(key, path, init);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+export async function fetchDesktopApp(key: string): Promise<Blob> {
+  const res = await hubResponse(key, '/api/hub/desktop/download', { cache: 'no-store' });
+  const file = await res.blob();
+  if (await file.slice(0, 2).text() !== 'MZ') {
+    throw new Error('Executável inválido');
+  }
+  return file;
 }
 
 export function fetchHub(key: string): Promise<HubOverview> {
