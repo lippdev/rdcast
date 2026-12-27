@@ -43,6 +43,8 @@ export interface ConnectionTarget {
   url: string;
   /** Token de espectador do relay; enviado como primeira mensagem (`Auth`), nunca na URL. */
   viewerToken?: string;
+  /** Evita enfileirar um GOP longo antes da mídia ao vivo no proxy da Activity. */
+  liveEdge?: boolean;
 }
 
 /** Espelho de `ErrorCode::is_fatal` (crates/protocol/src/messages.rs). */
@@ -97,7 +99,9 @@ export class Connection {
     ws.onopen = () => {
       if (this.target.viewerToken) {
         // O relay exige `Auth` como primeira mensagem; o resto espera o `AuthOk`.
-        const auth = JSON.stringify({ token: this.target.viewerToken, role: 'viewer' });
+        const auth = JSON.stringify({
+          token: this.target.viewerToken, role: 'viewer', liveEdge: this.target.liveEdge,
+        });
         this.send(encodePacket(MessageType.Auth, 0, 0, new TextEncoder().encode(auth)));
       } else {
         this.onReady(true);

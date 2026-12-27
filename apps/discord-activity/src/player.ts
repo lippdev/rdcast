@@ -1,7 +1,6 @@
 // Player WebCodecs: H.264 → canvas, Opus → Web Audio.
 //
-// Política de baixa latência: cada quadro decodificado é desenhado
-// imediatamente; o áudio é agendado com um jitter buffer pequeno.
+// Vídeo e áudio começam com a mesma margem para variações de entrega.
 // Se o decoder acumular quadros, os quadros delta são descartados até
 // o próximo keyframe (nunca cresce uma fila sem limite).
 
@@ -53,6 +52,7 @@ interface AudioInit {
 }
 
 export interface PlayerHooks {
+  activity?: boolean;
   /** Converte um timestamp do servidor (µs) para o relógio local (ms). */
   serverToLocalMs(serverUs: number): number | null;
   requestKeyframe(): void;
@@ -168,7 +168,7 @@ export class Player {
     const keyframe = (header.flags & Flags.Keyframe) !== 0;
     if (keyframe && this.waitingKeyframe) this.catchUpUntil = nowMs() + CATCH_UP_WINDOW_MS;
     const limit = nowMs() < this.catchUpUntil ? CATCH_UP_MAX_QUEUE : MAX_DECODE_QUEUE;
-    if (!keyframe && decoder.decodeQueueSize > limit) {
+    if (!keyframe && decoder.decodeQueueSize > limit && (!this.hooks.activity || !this.waitingKeyframe)) {
       this.waitingKeyframe = true;
       this.hooks.requestKeyframe();
       this.stats.keyframeRequests++;
@@ -219,6 +219,10 @@ export class Player {
         // Pausa longa de tela estática ou reconfiguração do encoder: reancora sem travar.
         this.clockAnchorLocalMs = now;
         this.clockAnchorPtsMs = ptsMs;
+      } else if (this.hooks.activity && this.lastVideoPtsUs === null && driftMs > 0) {
+        // Antes da primeira apresentação, a rajada do cache pode chegar em poucos ms.
+        // Alinha ao quadro mais recente sem acelerar a reprodução depois de começar.
+        this.clockAnchorPtsMs += driftMs;
       } else if (driftMs > 20) {
         // Relógio do emissor ligeiramente adiantado (ou rajada recuperada): acompanha suave.
         this.clockAnchorPtsMs += driftMs * 0.15;
@@ -273,13 +277,15 @@ export class Player {
       frame.close();
       if (this.ctx2d) this.hooks.onFrameRendered?.();
 
-      // Se a fila secou logo após desenhar e o próximo quadro atrasar, expande o buffer;
-      // se passou 6s estável sem secar, volta suavemente para VIDEO_BUFFER_MIN_MS.
+      // Na Activity, preserve a margem por mais tempo após uma falha. A recuperação
+      // lenta evita saltos de vários quadros durante uma oscilação do proxy.
+      const recoveryMs = this.hooks.activity ? 12_000 : 6000;
+      const recoveryStep = this.hooks.activity ? 0.25 : 2;
       if (this.renderQueue.length === 0 && rafNow - this.lastUnderrunMs > 800) {
         this.lastUnderrunMs = rafNow;
         this.playoutDelayMs = Math.min(VIDEO_BUFFER_MAX_MS, this.playoutDelayMs + 25);
-      } else if (this.renderQueue.length > 0 && rafNow - this.lastUnderrunMs > 6000) {
-        this.playoutDelayMs = Math.max(VIDEO_BUFFER_MIN_MS, this.playoutDelayMs - 2);
+      } else if (this.renderQueue.length > 0 && rafNow - this.lastUnderrunMs > recoveryMs) {
+        this.playoutDelayMs = Math.max(VIDEO_BUFFER_MIN_MS, this.playoutDelayMs - recoveryStep);
       }
     }
 
@@ -350,12 +356,13 @@ export class Player {
     data.close();
 
     const now = ctx.currentTime;
+    const lead = this.hooks.activity ? this.playoutDelayMs / 1000 : AUDIO_LEAD_S;
     if (this.nextAudioTime < now) {
       if (this.nextAudioTime > 0) this.stats.audioUnderruns++;
-      this.nextAudioTime = now + AUDIO_LEAD_S;
+      this.nextAudioTime = now + lead;
     } else if (this.nextAudioTime - now > AUDIO_MAX_AHEAD_S) {
       // Acúmulo excessivo: descarta este bloco e reancora o relógio.
-      this.nextAudioTime = now + AUDIO_LEAD_S;
+      this.nextAudioTime = now + lead;
       return;
     }
     const source = ctx.createBufferSource();

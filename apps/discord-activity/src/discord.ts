@@ -57,7 +57,19 @@ function clientId(): string | undefined {
   return import.meta.env.VITE_DISCORD_CLIENT_ID as string | undefined;
 }
 
-/** Só valida que o SDK inicializa (página de validação da ETAPA 0). */
+export const OFFICIAL_SITE = 'https://rdcast.nextestudios.com/';
+let activitySdk: import('@discord/embedded-app-sdk').DiscordSDK | undefined;
+
+export async function openOfficialSite(): Promise<boolean> {
+  try {
+    if (!activitySdk) return false;
+    const result = await activitySdk.commands.openExternalLink({ url: OFFICIAL_SITE });
+    return result.opened !== false;
+  } catch {
+    return false;
+  }
+}
+
 export async function initDiscord(): Promise<DiscordContext> {
   if (!insideDiscord()) return { mode: 'standalone' };
   const id = clientId();
@@ -67,6 +79,7 @@ export async function initDiscord(): Promise<DiscordContext> {
     const { DiscordSDK } = await import('@discord/embedded-app-sdk');
     const sdk = new DiscordSDK(id);
     await sdk.ready();
+    activitySdk = sdk;
     return {
       mode: 'discord',
       platform: sdk.platform,

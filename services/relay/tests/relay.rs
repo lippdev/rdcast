@@ -288,6 +288,72 @@ async fn new_viewer_starts_at_cached_keyframe() {
 }
 
 #[tokio::test]
+async fn live_edge_skips_long_gop_and_resumes_only_at_a_fresh_keyframe() {
+    let (addr, _) = start(|_| {}).await;
+    let room = create_room(addr, json!({"name": "live-edge"})).await;
+    let mut publisher = auth(addr, &room.publisher, ConnectRole::Publisher).await;
+    send(&mut publisher, video_init()).await;
+    send(
+        &mut publisher,
+        media(MessageType::VideoFrame, 0, true, b"old"),
+    )
+    .await;
+    send(
+        &mut publisher,
+        media(MessageType::VideoFrame, 60, false, b"old delta"),
+    )
+    .await;
+    // O Pong confirma que o relay já recebeu o GOP inteiro.
+    send(
+        &mut publisher,
+        encode(&Header::new(MessageType::Ping, 0), &[]).unwrap(),
+    )
+    .await;
+    while recv(&mut publisher).await.unwrap().0.kind != MessageType::Pong {}
+    for fresh in [false, true] {
+        let token = viewer_token(addr, &room).await;
+        let mut viewer = connect(addr).await;
+        let req = json!({"token":token,"role":"viewer","liveEdge":true});
+        send(
+            &mut viewer,
+            encode(
+                &Header::new(MessageType::Auth, 0),
+                req.to_string().as_bytes(),
+            )
+            .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            recv_kind(&mut viewer).await.unwrap().0.kind,
+            MessageType::AuthOk
+        );
+        assert_eq!(
+            recv_kind(&mut viewer).await.unwrap().0.kind,
+            MessageType::VideoInit
+        );
+        if !fresh {
+            assert_eq!(
+                recv_kind(&mut publisher).await.unwrap().0.kind,
+                MessageType::KeyframeRequest
+            );
+            send(
+                &mut publisher,
+                media(MessageType::VideoFrame, 61, false, b"delta"),
+            )
+            .await;
+            send(
+                &mut publisher,
+                media(MessageType::VideoFrame, 62, true, b"fresh"),
+            )
+            .await;
+        }
+        let frame = recv_kind(&mut viewer).await.unwrap().0;
+        assert!(frame.is_keyframe());
+        assert_eq!(frame.sequence, 62);
+    }
+}
+
+#[tokio::test]
 async fn rejects_unauthorized_connections() {
     let (addr, relay) = start(|c| c.auth_timeout = Duration::from_millis(300)).await;
     let room = create_room(addr, json!({"name": "auth"})).await;

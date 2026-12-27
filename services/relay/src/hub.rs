@@ -111,6 +111,7 @@ pub fn close_room_streams(relay: &Relay, room_id: &str) {
 
 pub fn router(relay: Arc<Relay>) -> Router {
     Router::new()
+        .route("/api/hub/activity", post(activity_session))
         .route("/api/hub/rooms", get(list_rooms).post(create_room))
         .route("/api/hub/rooms/{id}", delete(delete_room))
         .route("/api/hub/rooms/{id}/join", post(join_room))
@@ -135,6 +136,74 @@ fn rate_limit(relay: &Relay, peer: SocketAddr, headers: &HeaderMap) -> Result<()
             "muitas requisições",
         ))
     }
+}
+
+const ACTIVITY_SCOPE: &str = "discord:hub-viewer";
+
+#[derive(Deserialize)]
+struct ActivityRequest {
+    instance: String,
+}
+
+async fn activity_session(
+    State(relay): State<Arc<Relay>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(req): Json<ActivityRequest>,
+) -> Result<Json<String>, ApiError> {
+    rate_limit(&relay, peer, &headers)?;
+    let denied = || {
+        ApiError(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized,
+            "atividade indisponível",
+        )
+    };
+    let instance = req.instance;
+    if relay.config.hub_key.is_none()
+        || !crate::pairing::valid_instance_id(&instance)
+        || instance == "."
+        || instance == ".."
+    {
+        return Err(denied());
+    }
+    let bot = std::env::var("VELLCAST_DISCORD_BOT_TOKEN").map_err(|_| denied())?;
+    let app = std::env::var("VELLCAST_DISCORD_CLIENT_ID").map_err(|_| denied())?;
+    let active = tokio::task::spawn_blocking(move || {
+        crate::discord::agent()
+            .get(format!(
+                "https://discord.com/api/v10/applications/{app}/activity-instances/{instance}"
+            ))
+            .header("Authorization", format!("Bot {bot}"))
+            .call()
+            .is_ok_and(|r| r.status() == StatusCode::OK)
+    })
+    .await
+    .unwrap_or(false);
+    if !active {
+        return Err(denied());
+    }
+    let (token, _) = relay.signer.issue(
+        ACTIVITY_SCOPE,
+        Role::Viewer,
+        std::time::Duration::from_secs(7200),
+        unix_now(),
+    );
+    Ok(Json(token))
+}
+
+fn authorize_viewer(relay: &Relay, headers: &HeaderMap) -> Result<(), ApiError> {
+    if relay.config.hub_key.is_some()
+        && headers
+            .get("authorization")
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+            .and_then(|t| relay.signer.verify(t, unix_now()).ok())
+            .is_some_and(|c| c.room == ACTIVITY_SCOPE && c.role == Role::Viewer)
+    {
+        return Ok(());
+    }
+    authorize_hub(relay, headers)
 }
 
 fn authorize_hub(relay: &Relay, headers: &HeaderMap) -> Result<(), ApiError> {
@@ -289,7 +358,7 @@ async fn list_rooms(
     headers: HeaderMap,
 ) -> Result<Json<HubOverview>, ApiError> {
     rate_limit(&relay, peer, &headers)?;
-    authorize_hub(&relay, &headers)?;
+    authorize_viewer(&relay, &headers)?;
     let mut records: Vec<RoomRecord> = relay
         .store
         .list()
@@ -422,7 +491,7 @@ async fn join_room(
     body: Option<Json<HubAccessRequest>>,
 ) -> Result<Json<HubJoined>, ApiError> {
     rate_limit(&relay, peer, &headers)?;
-    authorize_hub(&relay, &headers)?;
+    authorize_viewer(&relay, &headers)?;
     let (record, live) = lookup_hub_room(&relay, &id)?;
     let body = body.map(|Json(b)| b).unwrap_or_default();
     let name = guest_name(body.name.as_deref())?;
@@ -512,7 +581,7 @@ async fn watch_stream(
     body: Option<Json<HubAccessRequest>>,
 ) -> Result<Json<HubWatchStream>, ApiError> {
     rate_limit(&relay, peer, &headers)?;
-    authorize_hub(&relay, &headers)?;
+    authorize_viewer(&relay, &headers)?;
     let _ = lookup_hub_room(&relay, &id)?;
     if stream_id.is_empty()
         || stream_id.len() > 32

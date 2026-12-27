@@ -134,6 +134,22 @@ impl GopCache {
         &self.frames
     }
 
+    // O proxy do Discord precisa escoar todo o cache antes de entregar o vídeo novo.
+    // Só reaproveita um GOP curto e leve. Nunca corta os deltas de que o H.264 depende.
+    fn fits_live_edge(&self) -> bool {
+        const MAX_SPAN_US: u64 = 200_000;
+        const MAX_BYTES: usize = 384 * 1024;
+        if self.bytes > MAX_BYTES {
+            return false;
+        }
+        let pts = |b: &Bytes| Header::read(b).ok().map(|h| h.pts_us);
+        self.frames
+            .first()
+            .and_then(pts)
+            .zip(self.frames.last().and_then(pts))
+            .is_some_and(|(first, last)| last.abs_diff(first) <= MAX_SPAN_US)
+    }
+
     pub fn bytes(&self) -> usize {
         self.bytes
     }
@@ -504,6 +520,10 @@ impl LiveRoom {
     }
 
     pub fn join_viewer(&self) -> ViewerJoin {
+        self.join_viewer_with_policy(false)
+    }
+
+    pub(crate) fn join_viewer_with_policy(&self, live_edge: bool) -> ViewerJoin {
         let inner = self.inner();
         let rx = self.tx.subscribe();
         let mut snapshot = Vec::new();
@@ -520,7 +540,10 @@ impl LiveRoom {
             snapshot.extend(inner.video_init.iter().cloned());
             snapshot.extend(inner.audio_init.iter().cloned());
         }
-        let has_keyframe = live && inner.video_init.is_some() && !inner.gop.frames().is_empty();
+        let has_keyframe = live
+            && inner.video_init.is_some()
+            && !inner.gop.frames().is_empty()
+            && (!live_edge || inner.gop.fits_live_edge());
         if has_keyframe {
             snapshot.extend(inner.gop.frames().iter().cloned());
         }
@@ -563,9 +586,7 @@ impl LiveRoom {
         inner
             .lagging_viewers
             .retain(|_, ts| now.saturating_duration_since(*ts) <= WINDOW);
-        inner
-            .lagging_viewers
-            .insert(viewer_session.to_owned(), now);
+        inner.lagging_viewers.insert(viewer_session.to_owned(), now);
 
         let total = self.viewers.load(Ordering::Relaxed).max(1);
         let lagging = inner.lagging_viewers.len();

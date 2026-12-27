@@ -14,10 +14,10 @@ import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/600.css';
 import 'sonner/dist/styles.css';
 
-import { ActivityApp } from './ActivityApp';
 import { App } from './App';
-import { insideDiscord } from './discord';
+import { initDiscord, insideDiscord } from './discord';
 import { HubApp } from './HubApp';
+import { DiscordHub } from './DiscordHub';
 import { WatchApp } from './WatchApp';
 import { isWatchPath } from './watch';
 import './styles.css';
@@ -25,11 +25,12 @@ import './styles.css';
 const root = document.getElementById('root');
 if (root) {
   const isStage0 = new URLSearchParams(location.search).has('stage0');
+  if (insideDiscord() && !isStage0) void initDiscord();
   createRoot(root).render(
     <StrictMode>
       <MotionConfig reducedMotion="user">
         {insideDiscord() && !isStage0 ? (
-          <ActivityApp />
+          <DiscordHub />
         ) : isWatchPath(location.pathname, location.hash) ? (
           <WatchApp />
         ) : isStage0 ? (

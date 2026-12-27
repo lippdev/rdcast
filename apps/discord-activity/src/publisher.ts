@@ -212,7 +212,7 @@ export function tuneSdpForQuality(sdp: string, maxBitrateBps: number): string {
 interface RtcPeerState {
   pc: RTCPeerConnection;
   videoSender: RTCRtpSender | null;
-  audioSender: RTCRtpSender | null;
+  audioSender: RTCRtpSender;
   pendingIce: RTCIceCandidateInit[];
   prevBytesSent: number;
   prevStatsAt: number;
@@ -441,7 +441,12 @@ export class BrowserPublisher {
   }
 
   private async captureScreen(includeAudio: boolean): Promise<MediaStream> {
-    return navigator.mediaDevices.getDisplayMedia({
+    const options: DisplayMediaStreamOptions & {
+      systemAudio: 'include' | 'exclude';
+      windowAudio: 'window' | 'exclude';
+    } = {
+      systemAudio: includeAudio ? 'include' : 'exclude',
+      windowAudio: includeAudio ? 'window' : 'exclude',
       video: {
         width: { ideal: this.ceilingQuality.width },
         height: { ideal: this.ceilingQuality.height },
@@ -456,7 +461,8 @@ export class BrowserPublisher {
             sampleRate: 48000,
           }
         : false,
-    });
+    };
+    return navigator.mediaDevices.getDisplayMedia(options);
   }
 
   private computeVideoTarget(
@@ -503,7 +509,7 @@ export class BrowserPublisher {
     this.codedHeight = target.height;
     this.targetFps = target.fps;
     this.codecName = typeof RTCPeerConnection !== 'undefined' ? 'WebRTC UDP' : 'H.264';
-    this.audioActive = stream.getAudioTracks().length > 0;
+    this.monitorAudio(stream);
 
     try {
       await this.connectAndAuth();
@@ -536,14 +542,14 @@ export class BrowserPublisher {
     if (!videoTrack) return;
     const target = this.computeVideoTarget(videoTrack, this.activeQuality);
     const videoConfig = await pickH264Config(target.width, target.height, target.fps, target.bitrateBps);
-    if (!videoConfig || this.stopped) return;
+    // Dois espectadores podem pedir o relay durante a mesma consulta de codec.
+    if (!videoConfig || this.stopped || this.wsFallbackActive) return;
+    if (this.stream?.getVideoTracks()[0] !== videoTrack) return this.ensureWsFallbackStarted();
     this.wsFallbackActive = true;
     this.configureVideoEncoder(videoConfig, target.fps);
-    const audioTrack = this.stream.getAudioTracks()[0];
-    if (audioTrack && typeof AudioEncoder !== 'undefined') {
-      await this.setupAudio(audioTrack);
-    }
     this.startVideoPump(videoTrack);
+    const audioTrack = this.stream.getAudioTracks()[0];
+    if (audioTrack) this.setupAudio(audioTrack);
   }
 
   private clampRtcBitrate(bps: number): number {
@@ -603,7 +609,6 @@ export class BrowserPublisher {
       const videoTrack = this.stream.getVideoTracks()[0];
       const audioTrack = this.stream.getAudioTracks()[0];
       let videoSender: RTCRtpSender | null = null;
-      let audioSender: RTCRtpSender | null = null;
 
       if (videoTrack) {
         videoSender = pc.addTrack(videoTrack, this.stream);
@@ -634,9 +639,11 @@ export class BrowserPublisher {
           }
         }
       }
-      if (audioTrack) {
-        audioSender = pc.addTrack(audioTrack, this.stream);
-      }
+      // Negocie áudio mesmo se o primeiro compartilhamento vier sem som.
+      // Uma troca de fonte pode então ativá-lo sem reconectar quem já está assistindo.
+      const audioSender = audioTrack
+        ? pc.addTrack(audioTrack, this.stream)
+        : pc.addTransceiver('audio', { direction: 'sendonly', streams: [this.stream] }).sender;
 
       const peerState: RtcPeerState = {
         pc,
@@ -826,7 +833,7 @@ export class BrowserPublisher {
       this.codedHeight = target.height;
       this.targetFps = target.fps;
       const nextAudio = nextStream.getAudioTracks()[0] ?? null;
-      this.audioActive = Boolean(nextAudio);
+      this.monitorAudio(nextStream);
       if (nextAudio) nextAudio.enabled = !this.audioMuted;
       if ('contentHint' in nextVideo) {
         nextVideo.contentHint = 'detail';
@@ -839,19 +846,19 @@ export class BrowserPublisher {
           await peer.videoSender.replaceTrack(nextVideo).catch(() => undefined);
           await this.applyRtcSenderParams(peer.videoSender, nextVideo);
         }
-        if (peer.audioSender) {
-          await peer.audioSender.replaceTrack(nextAudio).catch(() => undefined);
+        try {
+          await peer.audioSender.replaceTrack(nextAudio);
+        } catch {
+          if (peer.pc.connectionState !== 'closed') {
+            this.callbacks.onError('Não foi possível trocar o áudio de uma conexão. Peça ao espectador para reabrir a live.');
+          }
         }
       }
 
       if (this.wsFallbackActive && videoConfig) {
         this.configureVideoEncoder(videoConfig, target.fps);
         this.startVideoPump(nextVideo);
-        if (nextAudio && typeof AudioEncoder !== 'undefined') {
-          await this.setupAudio(nextAudio);
-        } else {
-          this.teardownAudio();
-        }
+        if (nextAudio) this.setupAudio(nextAudio);
       }
 
       prevStream?.getTracks().forEach((t) => t.stop());
@@ -1322,6 +1329,20 @@ export class BrowserPublisher {
     this.sentBytes.push(data.byteLength);
   }
 
+  private monitorAudio(stream: MediaStream): void {
+    const track = stream.getAudioTracks()[0];
+    this.audioActive = !!track && track.readyState === 'live';
+    if (track) {
+      track.addEventListener('ended', () => {
+        if (this.stopped || this.stream !== stream) return;
+        this.audioActive = false;
+        this.teardownAudio();
+        this.callbacks.onError('A captura de áudio terminou. Use “Trocar tela” para compartilhar o som novamente.');
+        void this.emitStats();
+      }, { once: true });
+    }
+  }
+
   private teardownAudio(): void {
     void this.audioReader?.cancel().catch(() => undefined);
     this.audioReader = null;
@@ -1333,70 +1354,70 @@ export class BrowserPublisher {
       // Ignora.
     }
     this.audioEncoder = null;
-    this.audioActive = false;
   }
 
-  private async setupAudio(audioTrack: MediaStreamTrack): Promise<void> {
+  private setupAudio(audioTrack: MediaStreamTrack): void {
     this.teardownAudio();
     const Processor = (globalThis as unknown as { MediaStreamTrackProcessor?: MediaStreamTrackProcessorCtor })
       .MediaStreamTrackProcessor;
-    if (!Processor) return;
-
-    const settings = audioTrack.getSettings();
-    const sampleRate = settings.sampleRate ?? 48000;
-    const numberOfChannels = Math.min(2, Math.max(1, settings.channelCount ?? 2));
-    const config: AudioEncoderConfig = {
-      codec: 'opus',
-      sampleRate,
-      numberOfChannels,
-      bitrate: 128_000,
-    };
-
-    try {
-      const support = await AudioEncoder.isConfigSupported(config);
-      if (!support.supported) return;
-    } catch {
+    const warn = () => this.callbacks.onError(
+      'Não foi possível enviar o áudio pelo relay. Tente compartilhar uma aba com som no Chrome ou Edge.',
+    );
+    if (!Processor || typeof AudioEncoder === 'undefined') {
+      warn();
       return;
     }
-
-    this.sendJson(MessageType.AudioInit, {
-      codec: 'opus',
-      sampleRate,
-      numberOfChannels,
-    });
-
-    this.audioEncoder = new AudioEncoder({
-      output: (chunk) => this.onAudioChunk(chunk),
-      error: () => {
-        this.audioActive = false;
-      },
-    });
-    this.audioEncoder.configure(config);
-    this.audioActive = true;
-
-    const gen = this.pumpGen;
-    const processor = new Processor<AudioData>({ track: audioTrack });
-    const reader = processor.readable.getReader();
+    // O ciclo do áudio pertence ao leitor da fonte. Reiniciar o vídeo não o invalida.
+    let reader: ReadableStreamDefaultReader<AudioData>;
+    try {
+      reader = new Processor<AudioData>({ track: audioTrack }).readable.getReader();
+    } catch {
+      warn();
+      return;
+    }
     this.audioReader = reader;
-    void this.readAudioLoop(reader, gen);
+    const fail = () => {
+      if (this.audioReader !== reader) return;
+      this.teardownAudio();
+      if (!this.stopped && audioTrack.readyState === 'live') warn();
+    };
+
+    // Alguns navegadores entregam blocos com formato diferente de getSettings().
+    // Configure o Opus e o receptor com o formato efetivamente capturado.
+    void this.readAudioLoop(reader, fail).catch(fail);
   }
 
-  private async readAudioLoop(reader: ReadableStreamDefaultReader<AudioData>, gen: number): Promise<void> {
-    try {
-      while (!this.stopped && this.pumpGen === gen) {
-        const { value: data, done } = await reader.read();
-        if (done || !data) break;
-        if (!this.audioMuted && this.audioEncoder?.state === 'configured') {
-          try {
-            this.audioEncoder.encode(data);
-          } catch {
-            // Ignora bloco incompatível.
+  private async readAudioLoop(reader: ReadableStreamDefaultReader<AudioData>, fail: () => void): Promise<void> {
+    while (this.audioReader === reader && !this.stopped) {
+      const { value: data, done } = await reader.read();
+      if (done || !data) {
+        fail();
+        return;
+      }
+      try {
+        if (this.audioReader !== reader || this.stopped) return;
+        if (!this.audioEncoder) {
+          const { sampleRate, numberOfChannels } = data;
+          const config = { codec: 'opus', sampleRate, numberOfChannels, bitrate: 128_000 };
+          const support = await AudioEncoder.isConfigSupported(config);
+          if (this.audioReader !== reader || this.stopped) return;
+          if (!support.supported) {
+            fail();
+            return;
           }
+          this.audioEncoder = new AudioEncoder({
+            output: (chunk) => {
+              if (this.audioReader === reader) this.onAudioChunk(chunk);
+            },
+            error: fail,
+          });
+          this.audioEncoder.configure(config);
+          this.sendJson(MessageType.AudioInit, { codec: 'opus', sampleRate, numberOfChannels });
         }
+        if (!this.audioMuted) this.audioEncoder.encode(data);
+      } finally {
         data.close();
       }
-    } catch {
-      // Faixa de áudio encerrada.
     }
   }
 

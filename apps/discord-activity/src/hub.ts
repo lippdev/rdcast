@@ -152,8 +152,8 @@ export async function fetchDesktopApp(key: string): Promise<Blob> {
   return file;
 }
 
-export function fetchHub(key: string): Promise<HubOverview> {
-  return hubFetch<HubOverview>(key, '/api/hub/rooms');
+export function fetchHub(key: string, signal?: AbortSignal): Promise<HubOverview> {
+  return hubFetch<HubOverview>(key, '/api/hub/rooms', { signal, cache: 'no-store' });
 }
 
 export function createHubRoom(key: string, name: string): Promise<HubRoom> {

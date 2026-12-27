@@ -127,7 +127,12 @@ async fn hub_can_create_join_share_and_delete_extra_rooms() {
     .await;
     assert_eq!(status, 200);
     let shared: serde_json::Value = serde_json::from_str(&share_body).unwrap();
-    assert!(shared["publisherToken"].as_str().unwrap().starts_with("v1."));
+    assert!(
+        shared["publisherToken"]
+            .as_str()
+            .unwrap()
+            .starts_with("v1.")
+    );
     let stream_id = shared["streamId"].as_str().unwrap().to_owned();
     assert!(!stream_id.is_empty());
 
@@ -212,9 +217,54 @@ async fn hub_serves_authenticated_desktop_updates() {
     assert_eq!(json["size"], payload.len() as u64);
     assert_eq!(json["downloadPath"], "/api/hub/desktop/download");
 
-    let (status, bin) = req(addr, "GET", "/api/hub/desktop/download", Some(HUB_KEY), None).await;
+    let (status, bin) = req(
+        addr,
+        "GET",
+        "/api/hub/desktop/download",
+        Some(HUB_KEY),
+        None,
+    )
+    .await;
     assert_eq!(status, 200);
     assert_eq!(bin.as_bytes(), payload);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn activity_is_viewer_only() {
+    use vellcast_relay::token::{Role, TokenSigner};
+    let addr = start_hub().await;
+    let (token, _) = TokenSigner::new(SECRET).issue(
+        "discord:hub-viewer",
+        Role::Viewer,
+        std::time::Duration::from_secs(60),
+        vellcast_relay::unix_now(),
+    );
+    let rooms = "/api/hub/rooms";
+    assert_eq!(req(addr, "GET", rooms, Some(&token), None).await.0, 200);
+    assert_eq!(
+        req(
+            addr,
+            "POST",
+            rooms,
+            Some(&token),
+            Some(r#"{"name":"Teste"}"#)
+        )
+        .await
+        .0,
+        401
+    );
+    assert_eq!(
+        req(
+            addr,
+            "POST",
+            "/api/hub/activity",
+            None,
+            Some(r#"{"instance":".."}"#)
+        )
+        .await
+        .0,
+        401
+    );
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
+  Clock3,
   Download,
   Laptop,
   LayoutGrid,
@@ -24,6 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { OFFICIAL_SITE, openOfficialSite } from './discord';
+import type { ActivitySession } from './DiscordHub';
 import { BrandMark } from './BrandMark';
 import { Connection, wsUrl } from './connection';
 import {
@@ -81,15 +84,18 @@ function initialKey(): string | null {
   return loadSavedHubKey();
 }
 
-export function HubApp() {
-  const [hubKey, setHubKey] = useState<string | null>(initialKey);
+export function HubApp({ activity }: { activity?: ActivitySession }) {
+  const activityToken = activity?.token;
+  const [privateKey, setHubKey] = useState<string | null>(() => activityToken ? null : initialKey());
+  const hubKey = activityToken ?? privateKey;
   const [keyInput, setKeyInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
-  const [overview, setOverview] = useState<HubOverview | null>(null);
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const [webOverview, setOverview] = useState<HubOverview | null>(null);
+  const overview = activity?.overview ?? webOverview;
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(activity?.overview.defaultRoomId ?? null);
   const [confirmedName, setConfirmedName] = useState<string | null>(() => {
     const saved = sanitizeGuestName(loadDisplayName());
-    return saved ?? null;
+    return saved ?? (activityToken ? 'Discord' : null);
   });
   const [nickDraft, setNickDraft] = useState(() => loadDisplayName());
   const [showRenameModal, setShowRenameModal] = useState(false);
@@ -148,7 +154,7 @@ export function HubApp() {
   const hudPinnedRef = useRef(false);
 
   useEffect(() => {
-    if (!hubKey) return;
+    if (!hubKey || activityToken) return;
     if (!extractHubKeyFromHash(location.hash)) {
       try {
         history.replaceState(null, '', `/#chave=${encodeURIComponent(hubKey)}`);
@@ -156,7 +162,7 @@ export function HubApp() {
         // Opcional.
       }
     }
-  }, [hubKey]);
+  }, [hubKey, activityToken]);
 
   useEffect(() => {
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -244,17 +250,17 @@ export function HubApp() {
   }, []);
 
   useEffect(() => {
-    if (!hubKey) return;
+    if (!hubKey || activityToken) return;
     void refreshHub(hubKey);
     const timer = window.setInterval(() => {
       if (!document.hidden) void refreshHub(hubKey);
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [hubKey, refreshHub]);
+  }, [hubKey, refreshHub, activityToken]);
 
   // Conexão leve de presença no lobby da sala (só conecta após o usuário definir o nick).
   useEffect(() => {
-    if (!hubKey || !selectedRoomId || !confirmedName) return;
+    if (activityToken || !hubKey || !selectedRoomId || !confirmedName) return;
     let cancelled = false;
     let conn: Connection | null = null;
     setPresence(null);
@@ -283,7 +289,7 @@ export function HubApp() {
       cancelled = true;
       conn?.close();
     };
-  }, [hubKey, selectedRoomId, confirmedName]);
+  }, [hubKey, selectedRoomId, confirmedName, activityToken]);
 
   useEffect(() => {
     return () => {
@@ -299,6 +305,10 @@ export function HubApp() {
       if (!hudPinnedRef.current) setHudVisible(false);
     }, HUD_IDLE_MS);
   }, []);
+
+  useEffect(() => {
+    if (activityToken) revealHud();
+  }, [activityToken, selectedRoomId, revealHud]);
 
   const hideHud = useCallback(() => {
     window.clearTimeout(hudTimerRef.current);
@@ -466,6 +476,15 @@ export function HubApp() {
     }
   };
 
+  const warnIfNoAudio = (stream: MediaStream) => {
+    if (includeAudio && !stream.getAudioTracks().some(track => track.readyState === 'live')) {
+      toast.warning('O navegador compartilhou apenas o vídeo', {
+        description: 'Use “Trocar tela” e marque a opção de compartilhar áudio. Se ela não aparecer, tente uma aba com som.',
+        duration: 10000,
+      });
+    }
+  };
+
   const startBrowserBroadcast = async () => {
     if (!hubKey || !selectedRoomId || !overview || pubStarting) return;
     setPubStarting(true);
@@ -489,6 +508,7 @@ export function HubApp() {
         includeAudio,
         {
           onLive: (stream) => {
+            warnIfNoAudio(stream);
             previewStreamRef.current = stream;
             setPublishingRoomId(selectedRoomId);
             setMyStreamId(share.streamId);
@@ -555,7 +575,7 @@ export function HubApp() {
     try {
       const next = await publisherRef.current.switchScreen(includeAudio);
       if (next) {
-        setAudioMuted(false);
+        warnIfNoAudio(next);
         toast.success('Tela trocada ao vivo');
       }
     } catch (err) {
@@ -794,9 +814,9 @@ export function HubApp() {
     !isPublishingHere && activeEntries.length < (overview.maxStreamsPerRoom || 4);
 
   return (
-    <div className="discord-shell">
+    <div className={activity ? 'activity-player' : 'discord-shell'}>
       {/* Sidebar esquerda enxuta */}
-      <aside className="hub-sidebar" aria-label="Salas e participantes">
+      {!activity && <aside className="hub-sidebar" aria-label="Salas e participantes">
         <div className="sidebar-brand">
           <BrandMark size={30} />
           <div className="sidebar-brand-copy">
@@ -1005,7 +1025,7 @@ export function HubApp() {
             <span className={`status-dot ${hasAnyLive ? 'live' : 'ready'}`} />
           </div>
         </div>
-      </aside>
+      </aside>}
 
       {/* Palco principal 100% edge-to-edge — Multi-Live + HUD embutido no hover */}
       <main className="stage-shell">
@@ -1013,13 +1033,33 @@ export function HubApp() {
           ref={playerContainerRef}
           className={`player-surface ${hasAnyLive ? 'hud-live' : 'hud-idle'} ${hudShown ? 'hud-visible' : ''}`}
           onPointerMove={revealHud}
+          onPointerDown={activity ? revealHud : undefined}
           onPointerEnter={revealHud}
           onPointerLeave={hideHud}
         >
           <video ref={pipVideoRef} className="pip-sink" muted playsInline aria-hidden="true" />
 
           {/* HUD Superior — só existe quando há live ativa na sala (OnHover) */}
-          {hasAnyLive && selectedRoom && (
+          {activity && selectedRoom && (
+            <div className="hud-layer hud-top">
+              <div className="hud-top-row">
+                {overview.rooms.length > 1 && (
+                  <select aria-label="Trocar sala" value={selectedRoom.id}
+                    onChange={event => { setSelectedRoomId(event.target.value); setViewMode('grid'); }}>
+                    {overview.rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
+                  </select>
+                )}
+                <div className="activity-delay" role="note">
+                  <Clock3 size={14} aria-hidden="true" />
+                  <span>A live tem mais atraso no Discord. Para reduzir, use o{' '}
+                    <button type="button" onClick={async () => {
+                      if (!(await openOfficialSite())) toast.info(`Abra no navegador: ${OFFICIAL_SITE}`);
+                    }}>site oficial</button> ou o app desktop.</span>
+                </div>
+              </div>
+            </div>
+          )}
+          {!activity && hasAnyLive && selectedRoom && (
             <div
               className="hud-layer hud-top"
               onPointerEnter={() => {
@@ -1320,6 +1360,7 @@ export function HubApp() {
                       }
                     }}
                     onSelectAudio={() => {
+                      if (!volume) setVolume(0.8);
                       setAudioUnlocked(true);
                       setAudioStreamId(entry.id);
                     }}
@@ -1376,7 +1417,7 @@ export function HubApp() {
           <div
             className="hud-layer hud-bottom"
             onPointerEnter={() => {
-              hudPinnedRef.current = true;
+              hudPinnedRef.current = !activity;
               setHudVisible(true);
             }}
             onPointerLeave={() => {
@@ -1470,7 +1511,7 @@ export function HubApp() {
             </AnimatePresence>
 
             {/* Faixa inferior de todas as lives ativas (troque ou foque em só uma com 1 clique!) */}
-            {activeEntries.length > 0 && (
+            {activeEntries.length > (activity ? 1 : 0) && (
               <div className="active-streams-strip" aria-label="Lives ativas nesta sala">
                 {activeEntries.map((entry) => {
                   const watching = viewMode === 'grid' || viewMode === entry.id;
@@ -1524,10 +1565,15 @@ export function HubApp() {
                   <button
                     type="button"
                     className={audioUnlocked ? 'hud-btn' : 'primary'}
-                    onClick={() => setAudioUnlocked(true)}
+                    aria-label={audioUnlocked ? 'Silenciar' : 'Ativar áudio'}
+                    title={audioUnlocked ? 'Silenciar' : 'Ativar áudio'}
+                    onClick={() => {
+                      if (!volume) setVolume(0.8);
+                      setAudioUnlocked(!audioUnlocked || !volume);
+                    }}
                   >
                     {audioUnlocked ? <Volume2 size={15} strokeWidth={1.9} /> : <VolumeX size={15} strokeWidth={1.9} />}
-                    <span>
+                    <span hidden={!!activity && audioUnlocked}>
                       {audioUnlocked
                         ? activeAudioEntry && remoteEntries.length > 1
                           ? `Áudio: ${activeAudioEntry.label}`
@@ -1546,10 +1592,10 @@ export function HubApp() {
                       onChange={(e) => {
                         const v = Number(e.target.value);
                         setVolume(v);
-                        if (v > 0) setAudioUnlocked(true);
+                        setAudioUnlocked(v > 0);
                       }}
                     />
-                    <span className="mono volume-pct">{Math.round(volume * 100)}%</span>
+                    {!activity && <span className="mono volume-pct">{Math.round(volume * 100)}%</span>}
                   </label>
                 </>
               ) : isPublishingHere ? (
@@ -1572,7 +1618,7 @@ export function HubApp() {
 
               <span className="spacer" />
 
-              {activeStats?.resolution && (
+              {!activity && activeStats?.resolution && (
                 <span className="mono dock-quick-metric">
                   {activeStats.resolution} · {fmt(activeStats.decodedFps)} fps ·{' '}
                   {(activeStats.bitrateKbps / 1000).toFixed(1)} Mbps
@@ -1584,10 +1630,11 @@ export function HubApp() {
                 className={`hud-btn ${showStats ? 'active-toggle' : ''}`}
                 disabled={!hasAnyLive}
                 onClick={() => setShowStats((v) => !v)}
+                aria-label="Métricas" title="Métricas"
                 aria-pressed={showStats}
               >
                 <Activity size={15} strokeWidth={1.9} />
-                <span>Métricas</span>
+                {!activity && <span>Métricas</span>}
               </button>
 
               {pipSupported && remoteEntries.length > 0 && (
@@ -1599,14 +1646,15 @@ export function HubApp() {
                   onClick={() => void togglePip()}
                 >
                   <PictureInPicture2 size={15} strokeWidth={1.9} />
-                  <span>{isPip ? 'Sair PiP' : 'PiP'}</span>
+                  {!activity && <span>{isPip ? 'Sair PiP' : 'PiP'}</span>}
                 </button>
               )}
 
-              <button type="button" className="hud-btn" onClick={toggleFullscreen}>
+              {(!activity || document.fullscreenEnabled) && <button type="button" className="hud-btn" onClick={toggleFullscreen}
+                title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}>
                 {isFullscreen ? <Minimize2 size={15} strokeWidth={1.9} /> : <Maximize2 size={15} strokeWidth={1.9} />}
-                <span>{isFullscreen ? 'Sair' : 'Tela cheia'}</span>
-              </button>
+                {!activity && <span>{isFullscreen ? 'Sair' : 'Tela cheia'}</span>}
+              </button>}
             </div>
           </div>
           )}
@@ -1747,7 +1795,9 @@ export function HubApp() {
               </div>
 
               <div className="popover-row popover-audio-row">
-                <span className="popover-label">Capturar áudio da tela / aba</span>
+                <span className="popover-label">Áudio da fonte
+                  {includeAudio && <small style={{ display: 'block' }}>Marque também “Compartilhar áudio” no seletor do navegador.</small>}
+                </span>
                 <button
                   type="button"
                   className={`hud-btn ${includeAudio ? 'active-toggle' : ''}`}

@@ -741,6 +741,78 @@ button.icon-btn {
   padding: 4px 6px;
 }
 
+/* A Activity usa toda a área do Discord. Só os controles flutuam sobre o vídeo. */
+.activity-player, .activity-player .stage-shell, .activity-wait {
+  height: 100%;
+}
+
+.activity-wait {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  background: radial-gradient(ellipse at center, #161615, #090a0c 70%);
+}
+
+.activity-wait > svg { color: var(--accent); margin-bottom: 10px; }
+.activity-wait h1 { font-size: clamp(19px, 3vw, 25px); letter-spacing: -0.03em; }
+.activity-wait p { margin: 0; color: var(--text-secondary); font-size: 14px; }
+.activity-wait button { margin-top: 10px; }
+
+.activity-player .hud-top-row { flex-wrap: wrap; gap: 8px; }
+.activity-player .hud-top-row select {
+  color: var(--text-primary);
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-width: min(230px, 75vw);
+  padding: 6px 10px;
+}
+
+.activity-delay {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: #e4e4e4;
+  text-shadow: 0 1px 3px #000;
+}
+.activity-delay svg { flex: none; color: var(--accent); }
+.activity-delay button {
+  display: inline;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.activity-player .hud-controls-row { gap: 6px; }
+.activity-player .hud-controls-row button { padding: 9px; }
+.activity-player .hud-controls-row .volume input { width: clamp(52px, 14vw, 110px); }
+.activity-player .player-surface:not(.hud-visible):not(:has(:focus-visible)) .hud-layer,
+.activity-player .player-surface:not(.hud-visible):not(:has(:focus-visible)) .tile-bar {
+  opacity: 0;
+}
+.activity-player .player-surface:not(.hud-visible):not(:has(:focus-visible)) .tile-bar *,
+.activity-player .player-surface:not(.hud-visible):not(:has(:focus-visible)) .hud-layer * {
+  pointer-events: none;
+}
+@media (max-width: 540px) {
+  .activity-player .hud-top { padding: 10px 12px 20px; }
+  .activity-player .hud-bottom { padding: 20px 10px 10px; }
+  .activity-delay { font-size: 12px; }
+}
+@media (max-width: 345px) {
+  .activity-player .hud-controls-row .volume { display: none; }
+}
+
 .sidebar-footer {
   padding-top: 10px;
   border-top: 1px solid #1e2024;

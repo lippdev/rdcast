@@ -101,7 +101,16 @@ async fn send_error(sink: &mut Sink, code: ErrorCode, message: &str) {
         .await;
 }
 
+#[derive(serde::Deserialize)]
+struct ConnectionRequest {
+    #[serde(flatten)]
+    auth: AuthRequest,
+    #[serde(default, rename = "liveEdge")]
+    live_edge: bool,
+}
+
 struct Authed {
+    live_edge: bool,
     role: ConnectRole,
     room: Arc<LiveRoom>,
     nonce: String,
@@ -147,7 +156,10 @@ async fn authenticate(
             "a primeira mensagem deve ser Auth",
         ));
     }
-    let req: AuthRequest = serde_json::from_slice(&payload)
+    let ConnectionRequest {
+        auth: req,
+        live_edge,
+    } = serde_json::from_slice(&payload)
         .map_err(|_| (ErrorCode::ProtocolError, "Auth malformado"))?;
     let mut claims = relay
         .signer
@@ -182,6 +194,7 @@ async fn authenticate(
         return Err((ErrorCode::RoomClosed, "sala encerrada"));
     }
     Ok(Authed {
+        live_edge,
         role: req.role,
         room,
         nonce: claims.nonce.clone(),
@@ -219,7 +232,16 @@ async fn handle(socket: WebSocket, relay: Arc<Relay>) {
                 ParticipantRole::Viewer,
                 authed.display_name.clone(),
             );
-            run_viewer(&relay, &room, &authed.claims, &session_id, sink, source).await;
+            run_viewer(
+                &relay,
+                &room,
+                &authed.claims,
+                &session_id,
+                authed.live_edge,
+                sink,
+                source,
+            )
+            .await;
             drop(presence);
             room.release_viewer();
         }
@@ -431,10 +453,11 @@ async fn run_viewer(
     room: &LiveRoom,
     claims: &Claims,
     session_id: &str,
+    live_edge: bool,
     mut sink: Sink,
     mut source: Source,
 ) {
-    let join = room.join_viewer();
+    let join = room.join_viewer_with_policy(live_edge);
     let mut rx = join.rx;
     let send_timeout = relay.config.send_timeout;
     let stale_after = relay.config.stale_after;

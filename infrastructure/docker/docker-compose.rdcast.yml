@@ -6,6 +6,8 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/relay.Dockerfile
+      args:
+        VITE_DISCORD_CLIENT_ID: "1585681302563070115"
     env_file: relay.env
     ports:
       - "127.0.0.1:8788:8788"

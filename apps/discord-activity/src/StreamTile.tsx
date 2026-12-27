@@ -1,3 +1,4 @@
+import { insideDiscord } from './discord';
 // Tile individual de uma live no modo Multi-Live do RdCast.
 // Prioriza WebRTC Direct (UDP, ~20 ms Brasil↔Brasil, <video> nativo sem stutter)
 // com sinalização pelo relay e fallback automático para WebSocket + WebCodecs
@@ -61,7 +62,7 @@ export function StreamTile({
   const [status, setStatus] = useState<ConnectionStatus>('conectando');
   const [hasFrame, setHasFrame] = useState(false);
   const [mode, setMode] = useState<'rtc' | 'ws'>(
-    typeof RTCPeerConnection !== 'undefined' ? 'rtc' : 'ws',
+    !insideDiscord() && typeof RTCPeerConnection !== 'undefined' ? 'rtc' : 'ws',
   );
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -87,15 +88,25 @@ export function StreamTile({
   // Busca token de espectador apenas para este sub-stream.
   useEffect(() => {
     let cancelled = false;
-    watchHubStream(hubKey, roomId, streamId, displayName)
-      .then((res) => {
+    let retry: number | undefined;
+    async function connect() {
+      try {
+        const res = await watchHubStream(hubKey, roomId, streamId, displayName);
         if (!cancelled) setToken(res.viewerToken);
-      })
-      .catch(() => {
-        if (!cancelled) setStatus('encerrado');
-      });
+      } catch {
+        if (cancelled) return;
+        if (insideDiscord()) {
+          setStatus('reconectando');
+          retry = window.setTimeout(connect, 3000);
+        } else {
+          setStatus('encerrado');
+        }
+      }
+    }
+    void connect();
     return () => {
       cancelled = true;
+      window.clearTimeout(retry);
     };
   }, [hubKey, roomId, streamId, displayName]);
 
@@ -114,19 +125,21 @@ export function StreamTile({
     let audioInit: Packet | undefined;
     let prevBytes = 0;
     let prevStatsAt = 0;
-    const rtcSupported = typeof RTCPeerConnection !== 'undefined';
+    const activity = insideDiscord();
+    const rtcSupported = !activity && typeof RTCPeerConnection !== 'undefined';
 
     setHasFrame(false);
     setMode(rtcSupported ? 'rtc' : 'ws');
 
     const player = new Player(canvas, {
+      activity,
       serverToLocalMs: (us) => conn?.serverToLocalMs(us) ?? null,
       requestKeyframe: () => conn?.requestKeyframe(),
       onFrameRendered: () => {
         if (modeRef.current === 'ws') setHasFrame(true);
       },
     });
-    player.setVolume(audioActiveRef.current ? volumeRef.current : 0);
+    player.setVolume(audioActiveRef.current && audioUnlockedRef.current ? volumeRef.current : 0);
     if (audioActiveRef.current && audioUnlockedRef.current) {
       void player.enableAudio();
     }
@@ -217,10 +230,13 @@ export function StreamTile({
           if (video.srcObject !== remoteStream) video.srcObject = remoteStream;
           video.muted = !(audioActiveRef.current && audioUnlockedRef.current);
           video.volume = volumeRef.current;
-          void video.play().catch(() => {
-            // Se autoplay com som for bloqueado, inicia mutado até gesto do usuário.
-            video.muted = true;
-            void video.play().catch(() => undefined);
+          void video.play().catch((err) => {
+            if (pc !== nextPc || err.name !== 'NotAllowedError') return;
+            // Uma tentativa antiga não pode silenciar um play() posterior que já iniciou.
+            if (video.paused) {
+              video.muted = true;
+              void video.play().catch(() => undefined);
+            }
           });
         };
 
@@ -265,7 +281,7 @@ export function StreamTile({
     };
 
     conn = new Connection(
-      { url: wsUrl(), viewerToken: token },
+      { url: wsUrl(), viewerToken: token, liveEdge: activity || undefined },
       {
         onPacket: (p) => {
           if (p.header.type === MessageType.Signal) {
@@ -382,7 +398,7 @@ export function StreamTile({
     }
     const player = playerRef.current;
     if (!player) return;
-    player.setVolume(audioActive ? volume : 0);
+    player.setVolume(audioActive && audioUnlocked ? volume : 0);
     if (audioActive && audioUnlocked) {
       void player.enableAudio();
     }
